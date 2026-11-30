@@ -6,9 +6,17 @@ set -euo pipefail
 mkdir -p candle/build
 cd candle/build
 
-# Get the x64 CakeML compiler from here:
-curl -OL https://cakeml.org/regression/artefacts/3682/cake-x64.tar.gz
-tar xvzf cake-x64.tar.gz --strip-components=1
+# Download x64 or arm8 CakeML compiler
+ARCH=$(uname -m)
+VERSION=3731
+case "$ARCH" in
+  x86_64)  CAKE_ARCH=x64 ;;
+  aarch64) CAKE_ARCH=arm8 ;;
+  *) echo "Unsupported architecture: $ARCH" >&2; exit 1 ;;
+esac
+
+curl -fOL "https://cakeml.org/regression/artefacts/${VERSION}/cake-${CAKE_ARCH}.tar.gz"
+tar xvzf "cake-${CAKE_ARCH}.tar.gz" --strip-components=1
 
 # By default, the CakeML compiler reserves a few kilobytes for constants and
 # code produced by the dynamic compiler. Using Candle requires setting these
