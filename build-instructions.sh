@@ -2,6 +2,10 @@
 # Set up "strict mode" for bash
 set -euo pipefail
 
+# Change into the directory of this file (assumed to be at Candle's root
+# directory)
+cd "$(dirname "$0")"
+
 # Create (if needed) + Change into the build directory
 mkdir -p candle/build
 cd candle/build
