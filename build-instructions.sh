@@ -30,10 +30,10 @@ patch basis_ffi.c ../basis_ffi.c.patch
 # Build the compiler binary
 make
 
-# Create the types.txt file necessary for candle_insulate.py
+# Create the types.txt file necessary for insulate.py
 ./cake --types < /dev/null > types.txt 2>&1
 
-# Generate candle_insulate.ml
+# Generate insulate.ml
 python3 ../insulate.py types.txt insulate.ml
 
 #  The working directory of the binary will be CANDLE_ROOT/candle/build,
@@ -41,7 +41,7 @@ python3 ../insulate.py types.txt insulate.ml
 #
 #  Q: Why do we not start the cake binary from CANDLE_ROOT?
 #  A: The cake binary looks for config_enc_str.txt and candle_boot.ml relative
-#     to the current working directoy. I find it neater if these files are not
+#     to the current working directory. I find it neater if these files are not
 #     copied to CANDLE_ROOT, but stay tucked away in the build folder.
 #
 cat ../chdir_to_root.ml >> candle_boot.ml
