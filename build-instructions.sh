@@ -15,7 +15,7 @@ ARCH=$(uname -m)
 VERSION=3731
 case "$ARCH" in
   x86_64)  CAKE_ARCH=x64 ;;
-  aarch64) CAKE_ARCH=arm8 ;;
+  aarch64|arm64)  CAKE_ARCH=arm8 ;;
   *) echo "Unsupported architecture: $ARCH" >&2; exit 1 ;;
 esac
 
