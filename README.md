@@ -36,8 +36,9 @@ how to do this. You can also run
 
     $ ./build-instructions.sh
 
-from the shell, which will download the CakeML compiler using curl, and patch
-it. After this, you can run Candle by writing:
+from the shell, which will download the CakeML compiler using curl, patch it,
+and set up the files Candle boots from. After this, you can run Candle by
+writing:
 
     $ ./candle.sh
 
