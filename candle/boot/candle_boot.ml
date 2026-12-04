@@ -2,15 +2,8 @@
  * Prelude
  * ------------------------------------------------------------------------- *)
 
-(* This is pointer equality, which is missing from CakeML.
-   The way we want to implement this is by using (=) for mutable types such as
-   references, and false otherwise.
-   By defining (==) as follows, we get the correct behavior for reference types,
-   and type errors everywhere else. Those need to be manually fixed, using (=)
-   for mutable types, and false otherwise. The hope is that the type error
-   messages make this decision easier.
- *)
-let (==) x y = !x; !y; x = y
+let (==) x y = Runtime.ptrEq x y;;
+let (!=) x y = not (Runtime.ptrEq x y);;
 
 let ref x = Ref x;;
 

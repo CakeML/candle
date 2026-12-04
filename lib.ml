@@ -221,15 +221,15 @@ let rec filter p l =
   match l with
     [] -> l
   | h::t -> let t' = filter p t in
-            if p(h) then (* if t'==t then l else *) h::t'
+            if p(h) then if t'==t then l else h::t'
             else t';;
 
 let rec partition p l =
   match l with
     [] -> [],l
   | h::t -> let yes,no = partition p t in
-            if p(h) then ((* if yes == t then l,[] else *) h::yes,no)
-            else ((* if no == t then [],l else *) yes,h::no);;
+            if p(h) then (if yes == t then l,[] else h::yes,no)
+            else (if no == t then [],l else yes,h::no);;
 
 let rec mapfilter f l =
   match l with
@@ -362,7 +362,7 @@ let rec uniq l =
   match l with
     x::(y::_ as t) -> let t' = uniq t in
                       if x = y then t' else
-                      (* if t'==t then l else *) x::t'
+                      if t'==t then l else x::t'
  | _ -> l;;
 
 (* ------------------------------------------------------------------------- *)
@@ -498,13 +498,11 @@ let rec rev_assocd a l d =
 (* Version of map that avoids rebuilding unchanged subterms.                 *)
 (* ------------------------------------------------------------------------- *)
 
-(*
 let rec qmap f l =
   match l with
     h::t -> let h' = f h and t' = qmap f t in
             if h' == h && t' == t then l else h'::t'
   | _ -> l;;
-*)
 
 (* ------------------------------------------------------------------------- *)
 (* Merging and bottom-up mergesort.                                          *)
@@ -757,9 +755,13 @@ let rec undefine x' cmp t =
   | (x,y)::xs ->
      let cmpr = cmp x' x in
      if cmpr < 0 then t
-     else if cmpr > 0 then (x,y)::undefine x' cmp xs
+     else if cmpr > 0 then
+       let xs' = undefine x' cmp xs in
+       if xs' == xs then t else (x,y)::xs'
      else xs;;
-let undefine x' (Func (cmp, t)) = Func (cmp, undefine x' cmp t);;
+let undefine x' (Func (cmp, t) as f) =
+  let t' = undefine x' cmp t in
+  if t' == t then f else Func (cmp, t');;
 
 (* ------------------------------------------------------------------------- *)
 (* Redefinition and combination.                                             *)
