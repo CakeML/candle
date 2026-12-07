@@ -312,3 +312,45 @@ module Pretty = struct
     App_list.concat apps;;
 
 end;; (* struct *)
+
+(* OCaml's Format module, implemented with Pretty_imp and Pretty. *)
+
+module Format = struct
+  type formatter = Pretty_imp.state;;
+
+  let set_margin n =
+    if n < 1 then failwith "set_margin: must be positive";
+    Pretty.margin := n
+  ;;
+
+  let pp_print_as = Pretty_imp.print_as;;
+  let pp_print_string = Pretty_imp.print_string;;
+  let pp_print_break = Pretty_imp.print_break;;
+  let pp_print_space fmt () = Pretty_imp.print_space fmt;;
+  let pp_print_newline fmt () = Pretty_imp.print_newline fmt;;
+
+  let pp_open_box = Pretty_imp.open_block;;
+  let pp_open_hbox fmt () = Pretty_imp.open_hblock fmt;;
+  let pp_open_vbox = Pretty_imp.open_vblock;;
+  let pp_open_hvbox = Pretty_imp.open_hvblock;;
+  let pp_close_box fmt () = Pretty_imp.close_block fmt;;
+
+  let pp_get_max_boxes (fmt:formatter) () = ~-1;;  (* TODO stub *)
+  let pp_set_max_boxes (fmt:formatter) (i:int) = ();;  (* TODO stub *)
+  let set_max_boxes (i:int) = ();;  (* TODO stub *)
+
+  (* Functions that print to stdout: *)
+
+  let print_string = Pretty.print_stdout pp_print_string;;
+  let print_break l i =
+    Pretty.print_stdout (fun s (l,i) -> pp_print_break s l i) (l, i);;
+  let print_space () = Pretty.print_stdout pp_print_space ();;
+  let print_newline () = Pretty.print_stdout pp_print_newline ();;
+  let print_flush () = ();; (* TODO? stub *)
+
+  let open_box = Pretty.print_stdout pp_open_box;;
+  let open_hbox () = Pretty.print_stdout pp_open_hbox ();;
+  let open_vbox = Pretty.print_stdout pp_open_vbox;;
+  let open_hvbox = Pretty.print_stdout pp_open_hvbox;;
+  let close_box () = Pretty.print_stdout pp_close_box ();;
+end;;
