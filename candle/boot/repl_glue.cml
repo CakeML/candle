@@ -738,6 +738,40 @@ structure Cakeml = struct
 
 end; (* struct *)
 
+(* ------------------------------------------------------------------------- *
+ * Quotation expander
+ * ------------------------------------------------------------------------- *)
+
+local
+  fun escape cs =
+    case cs of
+      [] => []
+    | #"\\" :: l => #"\\" :: #"\\" :: escape l
+    | #"\b" :: l => #"\\" :: #"b" :: escape l
+    | #"\t" :: l => #"\\" :: #"t" :: escape l
+    | #"\n" :: l => #"\\" :: #"n" :: escape l
+    | #"\"" :: l => #"\\" :: #"\"" :: escape l
+    | c :: l => c :: escape l;
+  fun escaped s = String.implode (escape (String.explode s));
+in
+  fun quotexpander s =
+    if s = "" then raise Failure "Empty quotation" else
+    let val c = String.sub s 0 in
+      if c = #":" then
+        "parse_type \"" ^
+        escaped (String.substring s 1 (String.size s - 1)) ^ "\""
+      else if c = #";" then "parse_qproof \"" ^ escaped s ^ "\""
+      else
+        let val n = String.size s - 1 in
+          if String.substring s n 1 = ":"
+          then "\"" ^ escaped (String.substring s 0 n) ^ "\""
+          else "parse_term \"" ^ escaped s ^ "\""
+        end
+    end;
+end;
+
+val _ = Cakeml.unquote := quotexpander;
+
 (* The working directory of the binary will be CANDLE_ROOT/candle/build,
    so it needs to change directory to CANDLE_ROOT after booting.
 

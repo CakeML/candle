@@ -93,7 +93,7 @@ let lnot x =
 
 
 (* TODO Need a better string escaping thing. *)
-let string_escaped =
+let escaped =
   let rec escape cs =
     match cs with
     | [] -> []
@@ -110,7 +110,7 @@ let string_escaped =
 let pp_bool b = Pretty_printer.token (if b then "true" else "false");;
 
 let pp_char c =
-  Pretty_printer.token ("'" ^ string_escaped (Cake.String.str c)  ^ "'");;
+  Pretty_printer.token ("'" ^ escaped (Cake.String.str c)  ^ "'");;
 
 let rec pp_app_list f xs =
   match xs with
