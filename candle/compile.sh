@@ -1,7 +1,9 @@
 #!/bin/bash
 # Compile a Candle .ml file into a native executable.
 #
-# Usage: compile.sh INPUT.ml
+# Usage: compile.sh [--perf] INPUT.ml
+#
+# --perf  compile with --perf_callgraph=true
 #
 # With NAME the file name of INPUT without its .ml extension, all files are
 # written to candle/build/out:
@@ -15,8 +17,14 @@
 # Set up "strict mode" for bash
 set -euo pipefail
 
+cake_flags=(--sexp=true)
+if [ $# -ge 1 ] && [ "$1" = --perf ]; then
+  cake_flags+=(--perf_callgraph=true)
+  shift
+fi
+
 if [ $# -ne 1 ]; then
-  echo "Usage: $0 INPUT.ml" >&2
+  echo "Usage: $0 [--perf] INPUT.ml" >&2
   exit 1
 fi
 
@@ -41,7 +49,7 @@ echo "Converting to S-expression: $name.sexp" >&2
 # Compile the S-expression to assembly
 echo "Compiling to assembly: $name.S" >&2
 CML_HEAP_SIZE=18432 CML_STACK_SIZE=2048 \
-  "$build_dir/cake" --sexp=true < "$name.sexp" > "$name.S"
+  "$build_dir/cake" "${cake_flags[@]}" <"$name.sexp" > "$name.S"
 
 # Link with the FFI primitives, as candle/build/Makefile does
 echo "Linking: $name" >&2
