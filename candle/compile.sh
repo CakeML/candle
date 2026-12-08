@@ -12,7 +12,8 @@
 #   NAME.S           the assembly produced by cake
 #   NAME             the executable
 #
-# Requires build-instructions.sh to have been run.
+# Requires build-instructions.sh and then candle/build-compiler.sh to have been
+# run.
 
 # Set up "strict mode" for bash
 set -euo pipefail

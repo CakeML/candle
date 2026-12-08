@@ -31,11 +31,6 @@ python3 ../insulate.py types.txt insulate.ml
 # Generate candle_boot.cml
 python3 ../boot/prepend_parser.py ../boot/repl_glue.cml candle_boot.cml
 
-# Build candle_to_sexp.cake, which prints Candle source as an S-expression
-# May take up to one minute
-python3 ../boot/prepend_parser.py ../boot/candle_to_sexp.cml candle_to_sexp.cml
-make candle_to_sexp.cake
-
 # You can now run Candle by writing:
 #   $ ./candle.sh
 # (without the $) at your prompt. Load the HOL Light sources by writing:
