@@ -28,9 +28,8 @@ make
 # Generate insulate.ml
 python3 ../insulate.py types.txt insulate.ml
 
-# Generate candle_boot.cml and copy candle_boot.ml into the build directory
-python3 ../boot/gen_candle_boot.py candle_boot.cml
-cp ../boot/candle_boot.ml .
+# Generate candle_boot.cml
+python3 ../boot/prepend_parser.py ../boot/repl_glue.cml candle_boot.cml
 
 # You can now run Candle by writing:
 #   $ ./candle.sh

@@ -16,16 +16,6 @@ open Hol_loader;;
 *)
 
 (* ------------------------------------------------------------------------- *)
-(* Make it harder to accidentally use CakeML-specific code and add a         *)
-(* compatiblity layer.                                                       *)
-(* ------------------------------------------------------------------------- *)
-
-loads "candle/build/insulate.ml";;  (* Moves CakeML specifics.               *)
-loads "candle/nums.ml";;            (* Load "num".                           *)
-loads "candle/pretty.ml";;          (* Pretty printer code.                  *)
-loads "candle/ocaml.ml";;           (* OCaml modules.                        *)
-
-(* ------------------------------------------------------------------------- *)
 (* Bind these to names that are independent of OCaml versions before they    *)
 (* are potentially overwritten by an identifier of the same name. In older   *)
 (* and newer Ocaml versions these are respectively:                          *)

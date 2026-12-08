@@ -1,18 +1,152 @@
+(* ------------------------------------------------------------------------- *
+ * Prelude
+ * ------------------------------------------------------------------------- *)
+
+let (==) x y = Cake.Runtime.ptrEq x y;;
+let (!=) x y = not (Cake.Runtime.ptrEq x y);;
+
+let ref x = Ref x;;
+
+let (/) x y = Cake.Int.quot x y;;
+let (mod) x y = Cake.Int.rem x y;;
+let (-.) x y = Cake.Double.(-) x y;;
+let (+.) x y = Cake.Double.(+) x y;;
+let ( *.) x y = Cake.Double.( * ) x y;;
+let (/.) x y = Cake.Double.(/) x y;;
+let ( ** ) x y = Cake.Double.pow x y;;
+let (||) x y = x || y;;
+
+let log x = Cake.Double.ln x;;
+
+(* negint and negfloat come from repl_glue.cml: Candle syntax cannot
+   write ~, and CakeML syntax cannot write ~- nor ~-. *)
+let (~-) x = negint x;;
+let (~-.) x = negfloat x;;
+
+let failwith msg = raise (Failure msg);;
+
+exception Sys_error of string;;
 exception Invalid_argument of string;;
 exception End_of_file;;
 exception Not_found;;
 
-(* TODO Maybe it would be good to preallocate a single array for all FFI calls *)
+(* This is the pretty printer for exceptions, and you need to update it
+   each time you add an exception definition if you want it to print something
+   informative (see e.g. exception Unchanged in lib.ml).
+ *)
 
 let pp_exn e =
   match e with
-  | Invalid_argument s ->
-     Pretty_printer.app_block "Invalid_argument" [Pretty_printer.pp_string s]
+  | Chr  -> Pretty_printer.token "Chr"
+  | Div  -> Pretty_printer.token "Div"
+  | Bind -> Pretty_printer.token "Bind"
+  | Subscript -> Pretty_printer.token "Subscript"
+  | Interrupt -> Pretty_printer.token "Interrupt"
+  | Failure s -> Pretty_printer.app_block "Failure" [Pretty_printer.pp_string s]
   | Sys_error s ->
      Pretty_printer.app_block "Sys_error" [Pretty_printer.pp_string s]
+  | Invalid_argument s ->
+     Pretty_printer.app_block "Invalid_argument" [Pretty_printer.pp_string s]
   | End_of_file -> Pretty_printer.token "End_of_file"
   | Not_found -> Pretty_printer.token "Not_found"
-  | _ -> pp_exn e;;
+  | _ -> Pretty_printer.token "<exn>";;
+
+(* Some conversions in OCaml style: *)
+
+let string_of_int n =
+  if n < 0 then "-" ^ Cake.Int.toString (-n)
+  else Cake.Int.toString n
+;;
+
+let pp_int n = Pretty_printer.token (string_of_int n);;
+
+let pp_rat r =
+  let n = Cake.Rat.numerator r in
+  let d = Cake.Rat.denominator r in
+  Pretty_printer.token (string_of_int n ^ "/" ^ string_of_int d)
+;;
+
+let string_of_float = Cake.Double.toString;;
+
+let int_of_string = Cake.Option.valOf o Cake.Int.fromString;;
+
+(* Left shifting integers. HOL Light expects these to not be bigints, so I
+   suppose we can just map in and out of word64. *)
+let (lsl) x y =
+  Cake.Word64.toInt
+    (Cake.Word64.(<<) (Cake.Word64.fromInt x) (Cake.Word64.fromInt y));;
+let (lsr) x y =
+  Cake.Word64.toInt
+    (Cake.Word64.(>>) (Cake.Word64.fromInt x) (Cake.Word64.fromInt y));;
+
+let (land) x y =
+  Cake.Word64.toInt
+    (Cake.Word64.andb (Cake.Word64.fromInt x) (Cake.Word64.fromInt y));;
+let (lor) x y =
+  Cake.Word64.toInt
+    (Cake.Word64.orb (Cake.Word64.fromInt x) (Cake.Word64.fromInt y));;
+let (lxor) x y =
+  Cake.Word64.toInt
+    (Cake.Word64.xorb (Cake.Word64.fromInt x) (Cake.Word64.fromInt y));;
+let lnot x =
+  Cake.Word64.toInt (Cake.Word64.notb (Cake.Word64.fromInt x));;
+
+
+(* TODO Need a better string escaping thing. *)
+let escaped =
+  let rec escape cs =
+    match cs with
+    | [] -> []
+    | '\\'::l -> '\\'::'\\'::escape l
+    | '\b'::l -> '\\'::'b'::escape l
+    | '\t'::l -> '\\'::'t'::escape l
+    | '\n'::l -> '\\'::'n'::escape l
+    | '"'::l -> '\\'::'"'::escape l
+    | c::l -> c::escape l in
+  fun s -> Cake.String.implode (escape (Cake.String.explode s));;
+
+(* Add printers for things we deal with differently, e.g. bool, app_list, etc *)
+
+let pp_bool b = Pretty_printer.token (if b then "true" else "false");;
+
+let pp_char c =
+  Pretty_printer.token ("'" ^ escaped (Cake.String.str c)  ^ "'");;
+
+let rec pp_app_list f xs =
+  match xs with
+  | Nil -> Pretty_printer.token "Nil"
+  | List xs ->
+      Pretty_printer.app_block "List" [Pretty_printer.pp_list f xs]
+  | Append (l, r) ->
+      Pretty_printer.app_block "Append" [
+        Pretty_printer.tuple [pp_app_list f l; pp_app_list f r]]
+;;
+
+let abs x = if x < 0 then -x else x;;
+
+let ignore x = x; ();;
+
+let rec rev_append xs acc =
+  match xs with
+  | [] -> acc
+  | x::xs -> rev_append xs (x::acc);;
+
+let concat_map f =
+  let rec concat acc xs =
+    match acc with
+    | [] -> map xs
+    | a::acc -> a::concat acc xs
+  and map xs =
+    match xs with
+    | [] -> []
+    | x::xs -> concat (f x) xs in
+  map;;
+
+(* ------------------------------------------------------------------------- *
+ * OCaml standard library
+ * ------------------------------------------------------------------------- *)
+
+(* TODO Maybe it would be good to preallocate a single array for all FFI calls *)
 
 let invalid_arg s = raise (Invalid_argument s);;
 
@@ -22,7 +156,11 @@ let open_in name = try Text_io.openIn name
 
 let open_out name = Text_io.openOut name;;
 
-let output_string s fd = Text_io.output s fd;;
+let stdout = Text_io.stdOut;;
+
+let output_char oc c = Text_io.output1 oc c;;
+
+let output_string oc s = Text_io.output oc s;;
 
 let close_in fd = Text_io.closeIn fd;;
 
@@ -247,49 +385,9 @@ module Printexc = struct
   let to_string (e: exn) = "TODO stub (Printexc.to_string)"
 end;;
 
-module Format = struct
-  type formatter = Pretty_imp.state;;
-
-  let set_margin n =
-    if n < 1 then failwith "set_margin: must be positive";
-    Pretty.margin := n
-  ;;
-
-  let pp_print_as = Pretty_imp.print_as;;
-  let pp_print_string = Pretty_imp.print_string;;
-  let pp_print_break = Pretty_imp.print_break;;
-  let pp_print_space fmt () = Pretty_imp.print_space fmt;;
-  let pp_print_newline fmt () = Pretty_imp.print_newline fmt;;
-
-  let pp_open_box = Pretty_imp.open_block;;
-  let pp_open_hbox fmt () = Pretty_imp.open_hblock fmt;;
-  let pp_open_vbox = Pretty_imp.open_vblock;;
-  let pp_open_hvbox = Pretty_imp.open_hvblock;;
-  let pp_close_box fmt () = Pretty_imp.close_block fmt;;
-
-  let pp_get_max_boxes (fmt:formatter) () = ~-1;;  (* TODO stub *)
-  let pp_set_max_boxes (fmt:formatter) (i:int) = ();;  (* TODO stub *)
-  let set_max_boxes (i:int) = ();;  (* TODO stub *)
-
-  (* Functions that print to stdout: *)
-
-  let print_string = Pretty.print_stdout pp_print_string;;
-  let print_break l i =
-    Pretty.print_stdout (fun s (l,i) -> pp_print_break s l i) (l, i);;
-  let print_space () = Pretty.print_stdout pp_print_space ();;
-  let print_newline () = Pretty.print_stdout pp_print_newline ();;
-  let print_flush () = ();; (* TODO? stub *)
-
-  let open_box = Pretty.print_stdout pp_open_box;;
-  let open_hbox () = Pretty.print_stdout pp_open_hbox ();;
-  let open_vbox = Pretty.print_stdout pp_open_vbox;;
-  let open_hvbox = Pretty.print_stdout pp_open_hvbox;;
-  let close_box () = Pretty.print_stdout pp_close_box ();;
-end;;
-
-let print_string s = Format.print_string s;;
-let print_newline () = Format.print_newline ();;
-let print_endline s = print_string s; print_newline ();;
+let print_string s = output_string stdout s;;
+let print_endline s = output_string stdout s; output_char stdout '\n';;
+let print_newline () = output_char stdout '\n';;
 
 (* TODO Move Random module to CakeML basis. *)
 module Random = struct

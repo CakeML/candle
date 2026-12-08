@@ -1,13 +1,12 @@
 (*
   Candle REPL startup after the parser: CakeML-syntax bindings that the
-  Candle prelude needs, error reporting for CandleParser, and the switch to
-  reading candle_boot.ml through CandleParser.
+  Candle prelude (candle/ocaml.ml) needs, error reporting for CandleParser,
+  and the Candle reader (Lexer, Cakeml).
 *)
 
-(* TODO: the Candle parser cannot read ~ (as in Int.~), so these bindings
-   are written here in CakeML syntax: candle_boot.ml uses negint and
-   negfloat, and Candle's nums.ml uses rat_minus. Once the parser accepts ~,
-   move them into candle_boot.ml. *)
+(* The Candle parser cannot read ~ (as in Int.~), so these bindings
+   are written here in CakeML syntax: the prelude in candle/ocaml.ml uses
+   negint and negfloat, and candle/nums.ml uses rat_minus. *)
 val negint = Int.~;
 val negfloat = Double.~;
 val rat_minus = Rat.~;
@@ -62,15 +61,736 @@ structure Candle_boot = struct
   end
 end;
 
-(* The next input is candle_boot.ml, parsed by CandleParser. The callback
-   first replaces itself, so a failure while booting ends the session instead
-   of re-reading the file. candle_boot.ml installs the Candle reader. *)
-val _ = Repl.readNextString := (fn () =>
-  let
-    val _ = Repl.readNextString := (fn () => Repl.isEOF := True)
-    val text = String.implode (Repl.charsFrom "candle_boot.ml")
+(* ------------------------------------------------------------------------- *
+ * Helpful banner
+ * ------------------------------------------------------------------------- *)
+
+val _ = List.app print [
+  "\n",
+  "---------------------------------------\n",
+  "                Candle                 \n",
+  "---------------------------------------\n",
+  "\n",
+  "\n"];
+
+(* ------------------------------------------------------------------------- *
+ * Operations on filenames
+ * ------------------------------------------------------------------------- *)
+
+structure Filename = struct
+  val currentDir = ".";
+  val parentDir = "..";
+  val dirSep = "/";
+  fun isRelative fname =
+    String.sub fname 0 <> #"/"
+    handle Subscript => True;
+  fun concat dname fname =
+    if dname = currentDir then fname
+    else String.concat [dname, dirSep, fname];
+  local
+    fun trimSep s = (* trim trailing separators *)
+      let
+        val len = String.size s
+        val dsl = String.size dirSep
+        fun search i =
+          if i < dsl then s
+          else if String.substring s i dsl = dirSep then
+            search (i - dsl)
+          else
+            String.substring s 0 i
+      in
+        search (len - 1)
+      end;
+    fun splitPath s =
+      let
+        val len = String.size s
+        val dsl = String.size dirSep
+        val s = trimSep s
+        fun search i =
+          if i <= dsl then
+            (currentDir, s)
+          else if String.substring s i dsl = dirSep then
+            (String.substring s 0 (i - 1),
+             String.extract s (i + dsl) None)
+          else
+            search (i - dsl)
+      in
+        search (len - 1)
+      end;
   in
-    case Candle_boot.parse text of
-      Some decs => (Repl.isEOF := False; Repl.nextInput := Inr decs)
-    | None => Repl.isEOF := True
-  end);
+    fun basename s = let val (_, b) = splitPath s in b end;
+    fun dirname s = let val (d, _) = splitPath s in d end;
+  end (* local *)
+end; (* struct *)
+
+(* ------------------------------------------------------------------------- *
+ * Double-ended functional queue
+ * ------------------------------------------------------------------------- *)
+
+structure Queue = struct
+  type 'a queue = 'a list * 'a list;
+  fun push_back (xs, ys) y = (xs, y::ys);
+  fun push_front (xs, ys) x = (x::xs, ys);
+  fun dequeue (xs, ys) =
+    case xs of
+      x::xs => Some (x, (xs, ys))
+    | [] =>
+        case ys of
+          [] => None
+        | _ => dequeue (List.rev ys, []);
+  val empty = ([], []);
+  fun flush (xs, ys) = xs @ List.rev ys;
+end; (* struct *)
+
+(* ------------------------------------------------------------------------- *
+ * Imperative wrapper around Queue
+ * ------------------------------------------------------------------------- *)
+
+structure Buffer = struct
+  type 'a buffer = 'a Queue.queue ref;
+  fun push_back q x = q := Queue.push_back (!q) x;
+  fun push_front q x = q := Queue.push_front (!q) x;
+  fun dequeue q =
+    case Queue.dequeue (!q) of
+      None => None
+    | Some (x, q') =>
+        (q := q';
+         Some x);
+  fun empty () = Ref Queue.empty;
+  fun flush q =
+    let val els = Queue.flush (!q) in
+      q := Queue.empty;
+      els
+    end;
+end; (* struct *)
+
+(* ------------------------------------------------------------------------- *
+ * Operations on strings
+ * ------------------------------------------------------------------------- *)
+
+fun trimLeft str =
+  let
+    fun nom n =
+      if n >= String.size str then str
+      else if Char.isSpace (String.sub str n) then nom (n + 1)
+      else String.extract str n None
+  in
+    nom 0
+  end;
+
+fun trimRight str =
+  let
+    fun nom n =
+      if n < 1 then str
+      else if Char.isSpace (String.sub str n) then nom (n - 1)
+      else String.substring str 0 (n + 1)
+  in
+    nom (String.size str - 1)
+  end;
+
+(* ------------------------------------------------------------------------- *
+ * Operations on files
+ * ------------------------------------------------------------------------- *)
+
+fun isFile fname =
+  let val ins = TextIO.openIn fname in
+    TextIO.closeIn ins;
+    True
+  end
+  handle TextIO.BadFileName => False;
+
+(* ------------------------------------------------------------------------- *
+ * Lexer for enough parts of the language to keep track on whether semi-colons
+ * appear on the top-level or not.
+ * ------------------------------------------------------------------------- *)
+
+structure Lexer = struct
+
+  datatype directive =
+      D_load
+    | D_need
+    | D_use;
+
+  fun string_of_directive d =
+    case d of
+      D_load => "load"
+    | D_need => "need"
+    | D_use => "use";
+
+  datatype token =
+      T_begin | T_end | T_struct | T_sig | T_semis | T_newline
+    | T_use | T_needs | T_loads (* converted into directives *)
+    | T_other string
+    | T_symb string
+    | T_comment string
+    | T_string string
+    | T_quote string
+    | T_char string
+    | T_number string
+    | T_spaces string
+    | T_done (* pseudo-token after loading a file *);
+
+  fun string_of_token unquote tok =
+    case tok of
+      T_begin => "begin"
+    | T_end => "end"
+    | T_struct => "struct"
+    | T_sig => "sig"
+    | T_semis => ";;"
+    | T_newline => "\n"
+    | T_string s => "\"" ^ s ^ "\""
+    | T_quote s =>
+        (case unquote of
+           None => "`" ^ s ^ "`"
+         | Some f => "(" ^ f s ^ ")")
+    | T_char s => "'" ^ s ^ "'"
+    | T_comment s => s
+    | T_other s => s
+    | T_symb s => s
+    | T_number s => s
+    | T_spaces s => s
+    | T_use => "#use"
+    | T_loads => "loads"
+    | T_needs => "needs"
+    | T_done => "(* shouldn't happen *)";
+
+  fun directive_of_token t =
+    case t of
+      T_needs => Some D_need
+    | T_loads => Some D_load
+    | T_use => Some D_use
+    | _ => None;
+
+  local
+    fun quoteSym c = c = #"`";
+    val keywords = [
+      ("begin",  T_begin),
+      ("end",    T_end),
+      ("struct", T_struct),
+      ("sig",    T_sig),
+      (* top-level directives *)
+      ("#use",   T_use),
+      ("needs",  T_needs),
+      ("loads",  T_loads)];
+    fun tok_from_keyword s =
+      case Alist.lookup keywords s of
+        None => T_other s
+      | Some tok => tok;
+    val symchars = String.explode "#$&*+-/=>@^|~!?%<:.()[]{},";
+    fun is_symbol c = List.exists (fn x => x = c) symchars;
+    fun is_alpha c =
+      Char.<= #"a" c andalso Char.<= c #"z" orelse
+      Char.<= #"A" c andalso Char.<= c #"Z";
+    fun is_digit c =
+      Char.<= #"0" c andalso Char.<= c #"9";
+    fun is_name_char c =
+      is_alpha c orelse is_digit c orelse c = #"_" orelse c = #"'";
+    fun is_int_char c =
+      is_digit c orelse c = #"_" orelse c = #"l" orelse c = #"L" orelse
+      c = #"n";
+    (* The whitespace that ends a type variable's tick: space, newline, tab
+       and carriage return. *)
+    fun is_tick_space c =
+      c = #" " orelse c = #"\n" orelse c = #"\t" orelse c = Char.chr 13;
+  in
+    fun scan nextChar peekChar =
+      let
+        fun scan_while acc pred =
+          let
+            fun nom acc =
+              (Interrupt.check ();
+               case peekChar () of
+                 None => None
+               | Some c =>
+                   if pred c then
+                     (nextChar ();
+                      nom (c::acc))
+                   else
+                     Some (String.implode (List.rev acc)))
+          in
+            nom acc
+          end
+        fun scan_comment () =
+          let
+            fun nom acc level =
+              (Interrupt.check ();
+               if level = 0 then
+                 Some (String.implode (#"(" :: #"*" :: List.rev acc))
+               else
+                 case nextChar () of
+                   Some #"(" =>
+                     (case peekChar () of
+                        Some #"*" =>
+                          (nextChar ();
+                           nom (#"*" :: #"(" :: acc) (level + 1))
+                      | _ => nom (#"(" :: acc) level)
+                 | Some #"*" =>
+                     (case peekChar () of
+                        Some #")" =>
+                          (nextChar ();
+                           nom (#")" :: #"*" :: acc) (level - 1))
+                      | _ => nom (#"*" :: acc) level)
+                 | Some c => nom (c::acc) level
+                 | None => None)
+          in
+            nom [] 1
+          end
+        fun scan_name c =
+          case scan_while [c] is_name_char of
+            None => None
+          | Some s => Some (tok_from_keyword s)
+        fun scan_symb c =
+          Option.map (fn s => T_symb s)
+                     (scan_while [c] is_symbol)
+        fun scan_int c =
+          Option.map (fn s => T_number s)
+                     (scan_while [c] is_int_char)
+        fun scan_quote () =
+          case scan_while [] (not o quoteSym) of
+            None => None
+          | Some str =>
+              (nextChar ();
+               Some (T_quote str))
+        fun scan_spaces c =
+          Option.map (fn s => T_spaces s)
+                     (scan_while [c] (fn c => c <> #"\n" andalso
+                                              Char.isSpace c))
+        fun scan_escaped ch =
+          let
+            fun nom acc =
+              (Interrupt.check ();
+               case nextChar () of
+                 None => None
+               | Some #"\\" =>
+                   (case nextChar () of
+                      None => nom (#"\\" :: acc)
+                    | Some c => nom (c :: #"\\" :: acc))
+               | Some c =>
+                   if c = ch then Some (String.implode (List.rev acc))
+                   else nom (c::acc))
+          in
+            nom []
+          end
+        fun scan_strlit () =
+          Option.map (fn s => T_string s)
+                     (scan_escaped #"\"")
+        (* This code will intentionally let through some bad tokens (it
+           doesn't check whether escape sequences are well formed), but those
+           will get stuck in the real lexer. *)
+        fun scan_charlit_or_tyvar () =
+          case peekChar () of
+          (* Escaped character literal. The backslash is left for
+             scan_escaped, so that it reads it with the character it
+             escapes: in '\\' and '\'' the second character must not end
+             the literal. *)
+            Some #"\\" =>
+              Option.map (fn s => T_char s)
+                         (scan_escaped #"'")
+          | Some c =>
+              (* A single tick, start of a type variable, but followed by
+                 space *)
+              if is_tick_space c then Some (T_other "'")
+              (* Regular character literal, or a type variable *)
+              else
+                (nextChar ();
+                 case peekChar () of
+                 (* Regular character literal *)
+                   Some #"'" =>
+                     (nextChar ();
+                      Some (T_char (String.str c)))
+                 (* Type variable *)
+                 | Some _ => Option.map (fn s => T_other s)
+                                        (scan_while [c, #"'"] is_name_char)
+                 | None => Some (T_other (String.implode [#"'", c])))
+          | None => Some (T_symb "'")
+        fun nextToken () =
+          case nextChar () of
+            None => None
+          (* Attempt to scan semis *)
+          | Some #";" =>
+              (case peekChar () of
+                 Some #";" =>
+                   (nextChar ();
+                    Some T_semis)
+               | _ => scan_symb #";")
+          (* Attempt to scan comment *)
+          | Some #"(" =>
+              (case peekChar () of
+                 Some #"*" =>
+                   (nextChar ();
+                    case scan_comment () of
+                      None => Some (T_symb "(*")
+                    | Some str => Some (T_comment str))
+               | _ => Some (T_symb "("))
+          (* Attempt to scan char literal or type variable *)
+          | Some #"'" => scan_charlit_or_tyvar ()
+          (* Attempt to scan string literal *)
+          | Some #"\"" => scan_strlit ()
+          (* A #use directive, maybe: *)
+          | Some #"#" => scan_name #"#"
+          (* Newlines *)
+          | Some #"\n" => Some T_newline
+          (* Anything else *)
+          | Some c =>
+              if quoteSym c then
+                scan_quote ()
+              else if is_digit c then
+                scan_int c
+              else if is_symbol c then
+                scan_symb c
+              else if is_alpha c orelse c = #"_" then
+                scan_name c
+              else if Char.isSpace c then
+                scan_spaces c
+              else
+                Some (T_other (String.str c))
+      in
+        fn () => (Interrupt.check (); nextToken ())
+      end
+  end (* local *)
+
+end; (* struct *)
+
+(* ------------------------------------------------------------------------- *
+ * CakeML struct: setting up REPL, reading/loading.
+ * ------------------------------------------------------------------------- *)
+
+structure Cakeml = struct
+
+  val loadPath = Ref [Filename.currentDir];
+  val stdIn = TextIO.openStdIn ();
+  val (input1 : (unit -> char option) ref) =
+    Ref (fn () => TextIO.input1 stdIn);
+
+  val prompt1 = Ref "# ";
+  val prompt2 = Ref "  ";
+  val userInput = Ref True;
+
+  val unquote = Ref (fn (s: string) => s);
+
+  exception Repl_error;
+
+  local
+    fun failwith msg = raise Failure msg;
+    val prompt = Ref (!prompt2);
+    val stack = Ref ([]: string list);
+    fun pushLoad fname = stack := fname :: !stack;
+    fun popLoad () =
+      case !stack of
+        fname :: rest => (stack := rest; Some (fname, rest))
+      | _ => None;
+    fun clearLoadStack () = stack := [];
+    val lookahead = Ref (None: char option);
+    fun peekChar () =
+      case !lookahead of
+        Some c => Some c
+      | None =>
+          case (!input1) () of
+            None => None
+          | Some c =>
+              (lookahead := Some c;
+               Some c);
+    fun nextChar () =
+      case !lookahead of
+        None => (!input1) ()
+      | Some c =>
+          (lookahead := None;
+           Some c);
+    (* Load files from disk and keep track on what has been loaded.
+     *)
+    val loadedFiles = (Ref [] : string list ref);
+    fun loadMsg s = print ("- Loading " ^ s ^ "\n");
+    fun load_use fname =
+      (loadMsg fname;
+       TextIO.inputLinesFile #"\n" fname);
+    fun load_file fname =
+      (loadMsg fname;
+       case TextIO.inputLinesFile #"\n" fname of
+         None => None
+       | Some lns =>
+           ((if List.exists (fn x => x = fname) (!loadedFiles) then ()
+             else loadedFiles := fname :: !loadedFiles);
+            Some lns));
+    fun load1 fname =
+      if List.exists (fn x => x = fname) (!loadedFiles) then
+        (print ("- Already loaded: " ^ fname ^ "\n");
+         None)
+      else
+        load_file fname;
+    fun load pragma fname =
+      let
+        val paths = List.map (fn p => Filename.concat p fname) (!loadPath)
+      in
+        case List.find isFile paths of
+          None =>
+            (print ("- No such file: " ^ fname ^ "\n");
+             Repl.nextInput := Inr [];
+             failwith ("No such file : " ^ fname))
+        | Some fname =>
+            let
+              val loader = case pragma of
+                             Lexer.D_load => load_file
+                           | Lexer.D_need => load1
+                           | Lexer.D_use => load_use
+            in
+              case loader fname of
+                None => []
+              | Some ls => ls
+            end
+      end;
+    (* Instantiate lexer *)
+    val scan1 = Lexer.scan nextChar peekChar;
+    (* Enqueue input here *)
+    val input_buffer = (Buffer.empty () : Lexer.token Buffer.buffer);
+    (* Set up a nextChar/peekChar pair on the list of lines, lex all of it,
+     * and then stuff it all into input_buffer.
+     *)
+    fun scan_lines lines =
+      let
+        val inp = Ref lines
+        val idx = Ref 0
+        fun peekChar () =
+          case !inp of
+            [] => None
+          | s::ss =>
+              (Some (String.sub s (!idx))
+               handle Subscript =>
+                 (* Look into next string. It should not be empty. *)
+                 (case ss of
+                    [] => None
+                  | s::ss => (Some (String.sub s 0)
+                              handle Subscript => None)))
+        fun nextChar () =
+          case !inp of
+            [] => None
+          | s::ss =>
+              (let val res = String.sub s (!idx) in
+                 idx := (!idx) + 1;
+                 Some res
+               end
+               handle Subscript =>
+                 (idx := 0;
+                  inp := ss;
+                  nextChar ()))
+        val scan = Lexer.scan nextChar peekChar
+        fun nom acc =
+          case scan () of
+            None => List.app (Buffer.push_front input_buffer)
+                             (Lexer.T_done :: acc)
+          | Some tok => nom (tok::acc)
+      in
+        nom []
+      end;
+    fun next_token () =
+      case Buffer.dequeue input_buffer of
+        Some tok => Some tok
+      | None => scan1 ();
+    val output_buffer = (Buffer.empty () : Lexer.token Buffer.buffer);
+    (* Whether output_buffer holds anything but spaces, newlines and
+       comments. *)
+    val hasContent = Ref False;
+    fun isCml s = String.isPrefix "(*CML" s;
+    fun next_nonspace () =
+      case next_token () of
+        Some (Lexer.T_spaces _) => next_nonspace ()
+      | res => res;
+    fun scan level =
+      ((case next_token () of
+         None => None
+       | Some (Lexer.T_done) =>
+           ((case popLoad () of
+               Some (fname, rest) =>
+                 (print ("- Finished loading " ^ fname ^ "\n");
+                  if List.null rest then userInput := True else ())
+             | None => failwith "repl_glue.cml: scan - should be unreachable");
+            scan level)
+       | Some tok =>
+           (case Lexer.directive_of_token tok of
+              Some dir =>
+                if level = 0 then scan_directive level dir
+                else scan_other level tok
+            | None => scan_other level tok))
+       handle Interrupt =>
+         (print "Compilation interrupted\n";
+          raise Repl_error))
+    (* Attempt to use token as part of loading directive if it sits at
+       the top level (i.e. not inside parenthesis). The REPL fails and
+       reports and error unless the token is followed by a string literal
+       and then double semicolons. Ideally we should also check that the
+       token sits at the start of the line, but we don't, so odd things
+       such as this:
+         foo needs "bar.ml";;
+       are OK and will cause the file bar.ml to be loaded and appear
+       directly after 'foo' in the token stream.
+     *)
+    and scan_directive level dir =
+      case next_nonspace () of
+      (* Attempt to convert into directive: *)
+        Some (Lexer.T_string fname) =>
+          (case next_nonspace () of
+           (* OK directive, perform load: *)
+             Some (Lexer.T_semis) =>
+               let val lines = load dir fname in
+                 if List.null lines then scan level else
+                   (pushLoad fname;
+                    userInput := False;
+                    scan_lines lines;
+                    scan level)
+               end
+           (* Malformed *)
+           | _ =>
+               failwith
+                 (String.concat [
+                    "\nREPL error: ",
+                    Lexer.string_of_directive dir,
+                    " \"string\" should be followed by a double",
+                    " semicolon [;;].\n"]))
+      (* Malformed *)
+      | _ =>
+          failwith
+            (String.concat [
+               "\nREPL error: ",
+               Lexer.string_of_directive dir,
+               " should be followed by a \"string literal\" and then a",
+               " double semicolon [;;].\n"])
+    and scan_other level tok =
+      case tok of
+      (* A CML block (a comment opened with the CML marker) that arrives
+         before any content is a phrase of its own; next submits its body
+         as CakeML source. *)
+        Lexer.T_comment s =>
+          if level = 0 andalso not (!hasContent) andalso isCml s then
+            (Buffer.flush output_buffer;
+             prompt := !prompt1;
+             Some [tok])
+          else
+            (Buffer.push_back output_buffer tok;
+             scan level)
+      | _ =>
+          (Buffer.push_back output_buffer tok;
+           (case tok of
+              Lexer.T_spaces _ => ()
+            | Lexer.T_newline => ()
+            | _ => hasContent := True);
+           case tok of
+             Lexer.T_begin => scan (level + 1)
+           | Lexer.T_struct => scan (level + 1)
+           | Lexer.T_sig => scan (level + 1)
+           | Lexer.T_end => scan (level - 1)
+           | Lexer.T_semis =>
+               if level = 0 then
+                 (prompt := !prompt1;
+                  hasContent := False;
+                  Some (Buffer.flush output_buffer))
+               else
+                 scan level
+           | Lexer.T_newline =>
+               if !userInput then
+                 (print (!prompt);
+                  prompt := !prompt2;
+                  scan level)
+               else
+                 scan level
+           | _ => scan level);
+    fun checkError () =
+      let val err = !Repl.errorMessage in
+        Repl.errorMessage := "";
+        if err <> "" then raise Repl_error else ()
+      end;
+    fun submit ts =
+      let
+        val text = String.concat
+          (List.map (Lexer.string_of_token (Some (!unquote))) ts)
+      in
+        case Candle_boot.parse text of
+          Some decs => Repl.nextInput := Inr decs
+        | None => raise Repl_error
+      end;
+    fun next () =
+      (checkError ();
+       case scan 0 of
+         None =>
+           (Repl.isEOF := True;
+            Repl.nextInput := Inr [])
+       | Some ts =>
+           (Repl.isEOF := False;
+            case ts of
+              [Lexer.T_comment s] =>
+                if isCml s then
+                  Repl.nextInput := Inl (String.substring s 5 (String.size s - 7))
+                else
+                  submit ts
+            | _ => submit ts))
+      handle Repl_error =>
+        ((if not (!userInput) then print (!prompt1) else ());
+         Buffer.flush input_buffer;
+         Buffer.flush output_buffer;
+         clearLoadStack ();
+         hasContent := False;
+         Repl.nextInput := Inr [];
+         userInput := True);
+  in
+    val _ = Repl.readNextString := (fn () =>
+      (print (!prompt1);
+       next ();
+       Repl.readNextString := next));
+  end (* local *)
+
+end; (* struct *)
+
+(* ------------------------------------------------------------------------- *
+ * Quotation expander
+ * ------------------------------------------------------------------------- *)
+
+local
+  fun escape cs =
+    case cs of
+      [] => []
+    | #"\\" :: l => #"\\" :: #"\\" :: escape l
+    | #"\b" :: l => #"\\" :: #"b" :: escape l
+    | #"\t" :: l => #"\\" :: #"t" :: escape l
+    | #"\n" :: l => #"\\" :: #"n" :: escape l
+    | #"\"" :: l => #"\\" :: #"\"" :: escape l
+    | c :: l => c :: escape l;
+  fun escaped s = String.implode (escape (String.explode s));
+in
+  fun quotexpander s =
+    if s = "" then raise Failure "Empty quotation" else
+    let val c = String.sub s 0 in
+      if c = #":" then
+        "parse_type \"" ^
+        escaped (String.substring s 1 (String.size s - 1)) ^ "\""
+      else if c = #";" then "parse_qproof \"" ^ escaped s ^ "\""
+      else
+        let val n = String.size s - 1 in
+          if String.substring s n 1 = ":"
+          then "\"" ^ escaped (String.substring s 0 n) ^ "\""
+          else "parse_term \"" ^ escaped s ^ "\""
+        end
+    end;
+end;
+
+val _ = Cakeml.unquote := quotexpander;
+
+(* The working directory of the binary will be CANDLE_ROOT/candle/build,
+   so it needs to change directory to CANDLE_ROOT after booting.
+
+   Q: Why do we not start the cake binary from CANDLE_ROOT?
+   A: The cake binary looks for config_enc_str.txt and candle_boot.cml
+      relative to the current working directory. I find it neater if
+      these files are not copied to CANDLE_ROOT, but stay tucked away
+      in the build folder. *)
+local
+  fun chdir dir =
+    let
+      val len = String.size dir
+      val bytes = Word8Array.array (len + 1) (Word8.fromInt 0)
+      val _ = Word8Array.copyVec dir 0 len bytes 0
+      val _ = Runtime.customFFI "chdir" bytes
+    in
+      Word8.toInt (Word8Array.sub bytes 0) = 0
+    end;
+in
+  val _ = if chdir "../.." then ()
+          else raise Failure "Cannot change directory to ../..";
+end;

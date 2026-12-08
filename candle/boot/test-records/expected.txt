@@ -8,9 +8,9 @@ val {record_update(Bb.boolean)} = <fun>: thing -> bool -> thing
 val {record_update(Bb.integer)} = <fun>: thing -> int -> thing
 #           val m1 = <fun>: thing -> int
 #     val a_string = "5": string
-#     val x = Bb ("1", false, 2): thing
+#     val x = Bb ("1", False, 2): thing
 # val y = Aa 5: thing
-#     val z = Bb ("1", true, 3): thing
+#     val z = Bb ("1", True, 3): thing
 #     val s = "1": string
 #   1
 val it = (): unit
@@ -22,7 +22,7 @@ val it = (): unit
 val Mod.{record_constructor(Cc)(cc)} = <fun>: bool -> blob
 val Mod.{record_projection(Cc.cc)} = <fun>: blob -> bool
 val Mod.{record_update(Cc.cc)} = <fun>: blob -> bool -> blob
-val Mod.x = Cc true: blob
+val Mod.x = Cc True: blob
 #     cc=val it = (): unit
 # true
 val it = (): unit
