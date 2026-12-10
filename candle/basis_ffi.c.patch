@@ -17,13 +17,13 @@
  }
  
 +void fficustom (unsigned char *c, long clen, unsigned char *a, long alen) {
-+  if (strcmp(c, "chdir") == 0) {
++  if (strcmp((const char *)c, "chdir") == 0) {
 +    assert(1 <= alen);
-+    a[0] = chdir(a) != 0;
-+  } else if (strcmp(c, "getcwd") == 0) {
++    a[0] = chdir((const char *)a) != 0;
++  } else if (strcmp((const char *)c, "getcwd") == 0) {
 +    assert(1 <= alen);
-+    a[0] = getcwd(a + 1, alen - 1) == NULL;
-+  } else if (strcmp(c, "system") == 0) {
++    a[0] = getcwd((char *)a + 1, alen - 1) == NULL;
++  } else if (strcmp((const char *)c, "system") == 0) {
 +    assert(2 <= alen);
 +    assert(memchr(a, 0, alen) != NULL);
 +    int ret = system((const char *)a);
@@ -42,7 +42,7 @@
 +    a[0] = 0;
 +    a[1] = WEXITSTATUS(ret);
 +    return;
-+  } else if (strcmp(c, "frexp") == 0) {
++  } else if (strcmp((const char *)c, "frexp") == 0) {
 +    assert(alen >= 16);
 +    double_bytes d;
 +    int_bytes i;

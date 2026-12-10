@@ -2,25 +2,47 @@
 # Set up "strict mode" for bash
 set -euo pipefail
 
+# Configuration
+
+VERSION=3755
+
+# Candle requires larger buffers for constants and code produced
+# by the dynamic compiler
+DATA_BUFFER_SIZE=655360000
+CODE_BUFFER_SIZE=524288000
+
+# Change into the directory of this file (assumed to be at Candle's root
+# directory)
+cd "$(dirname "$0")"
+
 # Create (if needed) + Change into the build directory
 mkdir -p candle/build
 cd candle/build
 
-# Get the x64 CakeML compiler from here:
-curl -OL https://cakeml.org/regression/artefacts/3736/cake-x64.tar.gz
-tar xvzf cake-x64.tar.gz --strip-components=1
+# Download x64 or arm8 CakeML compiler
+ARCH=$(uname -m)
+case "$ARCH" in
+  x86_64)  CAKE_ARCH=x64 ;;
+  aarch64|arm64)
+      CAKE_ARCH=arm8
+      # On AArch64 we are currently using instructions that limit
+      # branches to 128MiB, so we have to keep the code buffer below
+      # that for now.
+      CODE_BUFFER_SIZE=104857600
+      ;;
+  *) echo "Unsupported architecture: $ARCH" >&2; exit 1 ;;
+esac
 
-# By default, the CakeML compiler reserves a few kilobytes for constants and
-# code produced by the dynamic compiler. Using Candle requires setting these
-# to some megabytes (or hundreds of megabytes for some of the more heavier
-# files in HOL Light, such as make_complex.ml).
-patch cake.S ../cake.S.patch
+curl -fOL "https://cakeml.org/regression/artefacts/${VERSION}/cake-${CAKE_ARCH}.tar.gz"
+tar xvzf "cake-${CAKE_ARCH}.tar.gz" --strip-components=1
 
 # Patching in useful FFI calls
 patch basis_ffi.c ../basis_ffi.c.patch
 
 # Build the compiler binary
-make
+CFLAGS="${CFLAGS:-} \
+  -DDATA_BUFFER_SIZE=${DATA_BUFFER_SIZE} \
+  -DCODE_BUFFER_SIZE=${CODE_BUFFER_SIZE}" make cake
 
 # Create the types.txt file necessary for insulate.py
 ./cake --types < /dev/null > types.txt 2>&1
