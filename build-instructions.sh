@@ -40,9 +40,9 @@ tar xvzf "cake-${CAKE_ARCH}.tar.gz" --strip-components=1
 patch basis_ffi.c ../basis_ffi.c.patch
 
 # Build the compiler binary
-make cake CFLAGS="-O2 \
+CFLAGS="${CFLAGS:-} \
   -DDATA_BUFFER_SIZE=${DATA_BUFFER_SIZE} \
-  -DCODE_BUFFER_SIZE=${CODE_BUFFER_SIZE}"
+  -DCODE_BUFFER_SIZE=${CODE_BUFFER_SIZE}" make cake
 
 # Create the types.txt file necessary for insulate.py
 ./cake --types < /dev/null > types.txt 2>&1
