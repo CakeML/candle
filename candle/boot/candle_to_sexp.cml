@@ -1,0 +1,79 @@
+(*
+  Reads Candle source from standard input, parses it with CandleParser and
+  prints the declarations as one S-expression.
+*)
+
+(* The Candle parser cannot read ~ (as in Int.~), so these bindings are
+   prepended to the parsed declarations: the prelude in candle/ocaml.ml uses
+   negint and negfloat, and candle/nums.ml uses rat_minus. *)
+val neg_decs =
+  let
+    fun neg name m =
+      Ast.Dlet Ast.Nolocs (Ast.Pvar name) (Ast.Ident (Ast.Long m (Ast.Short "~")))
+  in
+    [neg "negint" "Int", neg "negfloat" "Double", neg "rat_minus" "Rat"]
+  end;
+
+(* The kernel's declarations among the top-level declarations ses of
+   cake-sexpr: from datatype type up to and including structure Interrupt. *)
+fun kernel_decs ses =
+  let
+    fun is_type_dec se = case se of
+        Sexp.Expr (Sexp.Atom "Dtype" :: _ ::
+                   Sexp.Expr (Sexp.Expr (_ :: Sexp.Atom "type" :: _) :: _) :: _) => True
+      | _ => False
+    fun is_last se = case se of
+        Sexp.Expr (Sexp.Atom "Dmod" :: Sexp.Atom "Interrupt" :: _) => True
+      | _ => False
+    fun upto acc ses = case ses of
+        [] => None
+      | (se :: rest) =>
+          if is_last se then Some (List.rev (se :: acc))
+          else upto (se :: acc) rest
+    fun from ses = case ses of
+        [] => None
+      | (se :: rest) => if is_type_dec se then upto [] ses else from rest
+  in
+    from ses
+  end;
+
+fun read_kernel path =
+  let
+    val ins = TextIO.openIn path
+    val se = Sexp.inputSexp ins
+    val _ = TextIO.closeIn ins
+  in
+    case se of
+      Sexp.Expr ses => kernel_decs ses
+    | _ => None
+  end
+  handle _ => None;
+
+fun main () =
+  let
+    fun fail msg = (TextIO.print_err (msg ^ "\n"); Runtime.exit 1)
+    fun loc_to_string loc = case loc of
+        CandleParser.Locs (CandleParser.Posn row col) _ =>
+          "line " ^ Int.toString (row + 1) ^ ", column " ^ Int.toString col
+      | _ => "unknown location"
+    fun parse kernel text =
+      (case CandleParser.parse text of
+         Inr decs =>
+           (case AstSexp.from_dec_list (neg_decs @ decs) of
+              Sexp.Expr ses => print (Sexp.toString (Sexp.Expr (kernel @ ses)) ^ "\n")
+            | _ => fail "Parsing failed: unexpected S-expression")
+       | Inl (loc, msg) => fail (msg ^ "\nParsing failed at " ^ loc_to_string loc))
+      handle _ => fail "Parsing failed: the Candle parser raised an exception"
+  in
+    case CommandLine.arguments () of
+      [path] =>
+        (case read_kernel path of
+           None => fail ("Cannot read the Candle kernel from " ^ path)
+         | Some kernel =>
+             (case TextIO.inputAllFrom None of
+                Some text => parse kernel text
+              | None => fail "Cannot read standard input"))
+    | _ => fail ("Usage: " ^ CommandLine.name () ^ " CAKE_SEXPR < CANDLE_SOURCE")
+  end;
+
+val _ = main ();

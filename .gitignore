@@ -38,12 +38,4 @@ UnitTests/records.native
 hol-*.ckpt
 __pycache__/
 
-cake-x64-64.tar.gz
-cake-x64-64
-cake
-config_enc_str.txt
-checkpoint
-
-candle_boot.ml
-types.txt
-candle_insulate.ml
+/candle/build/

@@ -13,10 +13,7 @@
   #use "hol.ml";;
 *)
 
-loads "candle/build/insulate.ml";;
-loads "candle/nums.ml";;
-loads "candle/pretty.ml";;
-loads "candle/ocaml.ml";;
+loads "candle/compat.ml";;
 
 loads "system.ml";;
 loads "bignum_num.ml";;
