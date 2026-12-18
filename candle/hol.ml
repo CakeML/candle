@@ -7,7 +7,7 @@
 (* standard library.                                                         *)
 loads "candle/compat.ml";;
 
-let hol_version = "3.1.0";;
+let hol_version = "3.2.0+";;
 
 (* ------------------------------------------------------------------------- *)
 (* Should eventually change to "ref(Filename.temp_dir_name)".                *)
