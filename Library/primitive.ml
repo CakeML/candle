@@ -1267,6 +1267,46 @@ let QUADRATIC_RESIDUE_MODULO_POWER_2 = prove
   REPEAT CONJ_TAC THEN
   CONV_TAC EXPAND_CASES_CONV THEN CONV_TAC NUM_REDUCE_CONV);;
 
+let INT_QUADRATIC_RESIDUE_MODULO_POWER_2 = prove
+ (`!a:int k.
+        ~(&2 divides a) /\ 3 <= k
+        ==> ((?x:int. (x pow 2 == a) (mod (&2 pow k))) <=> (a == &1) (mod &8))`,
+  REPEAT STRIP_TAC THEN
+  MP_TAC(ISPECL [`a:int`; `(&2:int) pow k`] INT_CONG_NUM_EXISTS) THEN
+  REWRITE_TAC[INT_POW_EQ_0; INT_OF_NUM_EQ; ARITH_EQ] THEN
+  DISCH_THEN(X_CHOOSE_TAC `m:num`) THEN
+  SUBGOAL_THEN `(&8:int) divides &2 pow k /\ (&2:int) divides &2 pow k`
+  STRIP_ASSUME_TAC THENL
+   [SUBGOAL_THEN `&8:int = &2 pow 3` SUBST1_TAC THENL
+     [CONV_TAC INT_REDUCE_CONV;
+      GEN_REWRITE_TAC (RAND_CONV o LAND_CONV) [GSYM INT_POW_1] THEN
+      CONJ_TAC THEN MATCH_MP_TAC INT_DIVIDES_POW_LE_IMP THEN
+      ASM_ARITH_TAC];
+    ALL_TAC] THEN
+  SUBGOAL_THEN
+   `((?x:int. (x pow 2 == a) (mod (&2 pow k))) <=>
+     (?x:int. (x pow 2 == &m) (mod (&2 pow k)))) /\
+    ((a == &1) (mod &8) <=> (&m:int == &1) (mod &8)) /\
+    ODD m`
+  (CONJUNCTS_THEN2 SUBST1_TAC (CONJUNCTS_THEN2 SUBST1_TAC ASSUME_TAC)) THENL
+   [REWRITE_TAC[GSYM NOT_EVEN; GSYM DIVIDES_2; num_divides] THEN
+    REPEAT CONJ_TAC THENL
+     [AP_TERM_TAC THEN ABS_TAC THEN
+      UNDISCH_TAC `(&m:int == a) (mod (&2 pow k))` THEN CONV_TAC INTEGER_RULE;
+      MATCH_MP_TAC(INTEGER_RULE
+       `!m a b n d:int. d divides n /\ (m == a) (mod n)
+                        ==> ((a == b) (mod d) <=> (m == b) (mod d))`) THEN
+      EXISTS_TAC `(&2:int) pow k` THEN ASM_REWRITE_TAC[];
+      UNDISCH_TAC `~(&2 divides (a:int))` THEN
+      MATCH_MP_TAC(TAUT `(p <=> q) ==> ~q ==> ~p`) THEN
+      MATCH_MP_TAC(INTEGER_RULE
+       `!m a n d:int. d divides n /\ (m == a) (mod n)
+                      ==> (d divides m <=> d divides a)`) THEN
+      EXISTS_TAC `(&2:int) pow k` THEN ASM_REWRITE_TAC[]];
+    REWRITE_TAC[INT_OF_NUM_POW; GSYM INT_OF_NUM_POWER_RESIDUE;
+                GSYM num_congruent] THEN
+    ASM_SIMP_TAC[QUADRATIC_RESIDUE_MODULO_POWER_2]]);;
+
 let GENERALIZED_EULER_CRITERION = prove
  (`!n a k.
         (n = 0 \/ n = 1 \/ n = 2 \/ n = 4 \/
@@ -1617,3 +1657,67 @@ let QUADRATIC_NONRESIDUE_EXISTS = prove
     REWRITE_TAC[PHI_EQ_0; EXP_EQ_0; ARITH_EQ] THEN ASM_MESON_TAC[PRIME_0]]);;
 
 
+
+(* ------------------------------------------------------------------------- *)
+(* If a is 1 modulo p^k but not modulo p^(k + 1), with k >= 2, then a^p is 1 *)
+(* modulo p^(k + 1) but not modulo p^(k + 2).                                *)
+(* ------------------------------------------------------------------------- *)
+
+let CONG_1_PRIME_POWER_POW_STEP = prove
+ (`!p a k.
+        prime p /\ 2 <= k /\
+        (a == 1) (mod (p EXP k)) /\ ~((a == 1) (mod (p EXP (k + 1))))
+        ==> (a EXP p == 1) (mod (p EXP (k + 1))) /\
+            ~((a EXP p == 1) (mod (p EXP (k + 2))))`,
+  REPEAT GEN_TAC THEN STRIP_TAC THEN
+  SUBGOAL_THEN `?z. a = 1 + z * p EXP k /\ ~(p divides z)`
+  STRIP_ASSUME_TAC THENL
+   [UNDISCH_TAC `(a == 1) (mod (p EXP k))` THEN REWRITE_TAC[CONG_TO_1] THEN
+    STRIP_TAC THENL
+     [UNDISCH_TAC `p EXP k = 1` THEN ASM_REWRITE_TAC[EXP_EQ_1] THEN
+      ASM_MESON_TAC[PRIME_1; ARITH_RULE `2 <= k ==> ~((k:num) = 0)`];
+      ALL_TAC] THEN
+    EXISTS_TAC `m:num` THEN ASM_REWRITE_TAC[] THEN
+    REWRITE_TAC[divides] THEN
+    DISCH_THEN(X_CHOOSE_THEN `q:num` SUBST_ALL_TAC) THEN
+    UNDISCH_TAC `~((a == 1) (mod (p EXP (k + 1))))` THEN
+    ASM_REWRITE_TAC[EXP_ADD; EXP_1] THEN CONV_TAC NUMBER_RULE;
+    ALL_TAC] THEN
+  SUBGOAL_THEN `?w. ~(p divides w) /\ a EXP p = 1 + w * p EXP (k + 1)`
+  STRIP_ASSUME_TAC THENL
+   [ASM_CASES_TAC `p = 2` THENL
+     [FIRST_X_ASSUM SUBST_ALL_TAC THEN
+      EXISTS_TAC `z + z EXP 2 * 2 EXP (k - 1)` THEN
+      ASM_REWRITE_TAC[] THEN CONJ_TAC THENL
+       [UNDISCH_TAC `~(2 divides (z:num))` THEN UNDISCH_TAC `2 <= (k:num)` THEN
+        REWRITE_TAC[DIVIDES_2; EVEN_ADD; EVEN_MULT; EVEN_EXP; ARITH_EVEN] THEN
+        ASM_CASES_TAC `EVEN z` THEN ASM_REWRITE_TAC[] THEN ARITH_TAC;
+        SUBGOAL_THEN `(k:num) = (k - 2) + 2` SUBST1_TAC THENL
+         [UNDISCH_TAC `2 <= k` THEN ARITH_TAC; ALL_TAC] THEN
+        REWRITE_TAC[ARITH_RULE `((j:num) + 2) - 1 = j + 1`;
+                    ARITH_RULE `((j:num) + 2) + 1 = j + 3`] THEN
+        REWRITE_TAC[EXP_ADD] THEN CONV_TAC NUM_RING];
+      MP_TAC(SPECL [`p:num`; `z:num`; `k:num`] COPRIME_1_PLUS_POWER_STEP) THEN
+      ANTS_TAC THENL
+       [ASM_SIMP_TAC[PRIME_COPRIME_EQ; ONCE_REWRITE_RULE[COPRIME_SYM]
+                     PRIME_COPRIME_EQ] THEN
+        CONJ_TAC THENL
+         [MP_TAC(SPEC `p:num` PRIME_GE_2) THEN ASM_REWRITE_TAC[] THEN
+          UNDISCH_TAC `~(p = 2)` THEN ARITH_TAC;
+          UNDISCH_TAC `2 <= k` THEN ARITH_TAC];
+        ALL_TAC] THEN
+      DISCH_THEN(X_CHOOSE_THEN `w:num` STRIP_ASSUME_TAC) THEN
+      EXISTS_TAC `w:num` THEN ASM_REWRITE_TAC[] THEN
+      UNDISCH_TAC `coprime(w:num,p)` THEN
+      ASM_SIMP_TAC[ONCE_REWRITE_RULE[COPRIME_SYM] PRIME_COPRIME_EQ]];
+    ALL_TAC] THEN
+  UNDISCH_TAC `a EXP p = 1 + w * p EXP (k + 1)` THEN
+  DISCH_THEN SUBST1_TAC THEN CONJ_TAC THENL
+   [CONV_TAC NUMBER_RULE; ALL_TAC] THEN
+  SUBGOAL_THEN `~(p EXP k * p = 0)` ASSUME_TAC THENL
+   [ASM_MESON_TAC[EXP_EQ_0; MULT_EQ_0; PRIME_IMP_NZ]; ALL_TAC] THEN
+  REWRITE_TAC[ARITH_RULE `(k:num) + 2 = (k + 1) + 1`] THEN
+  REWRITE_TAC[EXP_ADD; EXP_1] THEN
+  REWRITE_TAC[NUMBER_RULE
+   `(1 + w * q == 1) (mod (q * p)) <=> (q * p) divides (q * w)`] THEN
+  ASM_SIMP_TAC[DIVIDES_LMUL2_EQ]);;

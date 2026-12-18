@@ -117,9 +117,7 @@ let NONNEGATIVE_INTEGER = prove
 
 let NONPOSITIVE_INTEGER = prove
  (`!x. integer x /\ x <= &0 <=> ?n. x = -- &n`,
-  GEN_TAC THEN REWRITE_TAC[is_int] THEN
-  REWRITE_TAC[LEFT_AND_EXISTS_THM; REAL_ARITH `a + b = &0 <=> a = --b`] THEN
-  AP_TERM_TAC THEN ABS_TAC THEN REAL_ARITH_TAC);;
+  SMT_TAC[is_int]);;
 
 let NONPOSITIVE_INTEGER_ALT = prove
  (`!x. integer x /\ x <= &0 <=> ?n. x + &n = &0`,
@@ -337,9 +335,7 @@ let FLOOR_EQ_0 = prove
 
 let FLOOR = prove
  (`!x. integer(floor x) /\ floor(x) <= x /\ x < floor(x) + &1`,
-  GEN_TAC THEN MP_TAC(SPEC `x:real` FLOOR_FRAC) THEN
-  DISCH_THEN(CONJUNCTS_THEN2 ASSUME_TAC MP_TAC) THEN
-  ASM_REWRITE_TAC[] THEN REAL_ARITH_TAC);;
+  SMT_TAC[FLOOR_FRAC]);;
 
 let FLOOR_DOUBLE = prove
  (`!u. &2 * floor(u) <= floor(&2 * u) /\ floor(&2 * u) <= &2 * floor(u) + &1`,
@@ -358,19 +354,11 @@ let FLOOR_NUM = prove
 
 let REAL_LE_FLOOR = prove
  (`!x n. integer(n) ==> (n <= floor x <=> n <= x)`,
-  REPEAT STRIP_TAC THEN EQ_TAC THENL
-   [ASM_MESON_TAC[FLOOR; REAL_LE_TRANS]; ALL_TAC] THEN
-  REWRITE_TAC[GSYM REAL_NOT_LT] THEN ASM_SIMP_TAC[REAL_LT_INTEGERS; FLOOR] THEN
-  MP_TAC(SPEC `x:real` FLOOR) THEN REAL_ARITH_TAC);;
+  SMT_TAC[FLOOR; REAL_LT_INTEGERS]);;
 
 let REAL_FLOOR_LE = prove
  (`!x n. integer n ==> (floor x <= n <=> x - &1 < n)`,
-  REPEAT STRIP_TAC THEN
-  ONCE_REWRITE_TAC[REAL_ARITH `x <= y <=> x + &1 <= y + &1`] THEN
-  ASM_SIMP_TAC[GSYM REAL_LT_INTEGERS; FLOOR; INTEGER_CLOSED] THEN
-  ONCE_REWRITE_TAC[TAUT `(p <=> q) <=> (~p <=> ~q)`] THEN
-  ASM_SIMP_TAC[REAL_NOT_LT; REAL_LE_FLOOR; INTEGER_CLOSED] THEN
-  REAL_ARITH_TAC);;
+  SMT_TAC[FLOOR; REAL_LT_INTEGERS]);;
 
 let REAL_FLOOR_LT = prove
  (`!x n. integer n ==> (floor x < n <=> x < n)`,
@@ -631,9 +619,7 @@ let CARD_INTSEG_INT = prove
  (`!a b. integer a /\ integer b
          ==> CARD {x | integer(x) /\ a <= x /\ x <= b} =
              if b < a then 0 else num_of_int(int_of_real(b - a + &1))`,
-  REPEAT GEN_TAC THEN
-  DISCH_THEN(MP_TAC o MATCH_MP HAS_SIZE_INTSEG_INT) THEN
-  SIMP_TAC[HAS_SIZE]);;
+  SMT_TAC[HAS_SIZE; HAS_SIZE_INTSEG_INT]);;
 
 let REAL_CARD_INTSEG_INT = prove
  (`!a b. integer a /\ integer b
@@ -757,9 +743,80 @@ let RATIONAL_BETWEEN = prove
   ANTS_TAC THENL [ALL_TAC; MATCH_MP_TAC MONO_EXISTS THEN SIMP_TAC[]] THEN
   ASM_REAL_ARITH_TAC);;
 
+let REAL_INT_FRACTION_BETWEEN = prove
+ (`!a b. a < b
+         ==> ?e q. ~(q = 0) /\
+                   a < real_of_int e / &q /\ real_of_int e / &q < b`,
+  REPEAT GEN_TAC THEN
+  DISCH_THEN(X_CHOOSE_THEN `r:real` MP_TAC o MATCH_MP RATIONAL_BETWEEN) THEN
+  REWRITE_TAC[rational; IMP_CONJ; LEFT_IMP_EXISTS_THM] THEN
+  MAP_EVERY X_GEN_TAC [`m:real`; `n:real`] THEN
+  DISCH_THEN(X_CHOOSE_THEN `e1:int` SUBST1_TAC o
+    MATCH_MP (MESON[int_tybij] `integer x ==> ?e. x = real_of_int e`)) THEN
+  DISCH_THEN(X_CHOOSE_THEN `e2:int` SUBST1_TAC o
+    MATCH_MP (MESON[int_tybij] `integer x ==> ?e. x = real_of_int e`)) THEN
+  DISCH_TAC THEN DISCH_THEN SUBST1_TAC THEN REPEAT DISCH_TAC THEN
+  DISJ_CASES_THEN (X_CHOOSE_THEN `c:num` SUBST_ALL_TAC)
+   (SPEC `e2:int` INT_IMAGE) THEN
+  RULE_ASSUM_TAC(REWRITE_RULE[int_of_num_th; int_neg_th; REAL_NEG_EQ_0;
+                              REAL_OF_NUM_EQ]) THENL
+   [MAP_EVERY EXISTS_TAC [`e1:int`; `c:num`];
+    MAP_EVERY EXISTS_TAC [`--e1:int`; `c:num`]] THEN
+  ASM_REWRITE_TAC[int_neg_th] THEN
+  RULE_ASSUM_TAC(REWRITE_RULE[real_div; REAL_INV_NEG; REAL_MUL_LNEG;
+                              REAL_MUL_RNEG]) THEN
+  REWRITE_TAC[real_div; REAL_INV_NEG; REAL_MUL_LNEG; REAL_MUL_RNEG] THEN
+  ASM_REAL_ARITH_TAC);;
+
 let RATIONAL_BETWEEN_EQ = prove
  (`!a b. (?q. rational q /\ a < q /\ q < b) <=> a < b`,
   MESON_TAC[RATIONAL_BETWEEN; REAL_LT_TRANS]);;
+
+let REAL_NUM_FRACTION_BETWEEN = prove
+ (`!(a:real) (b:real). &0 <= a /\ a < b
+         ==> ?m n. ~(n = 0) /\ &n * a < &m /\ &m < &n * b`,
+  REPEAT STRIP_TAC THEN
+  MP_TAC(ISPECL [`a:real`; `b:real`] RATIONAL_BETWEEN) THEN
+  ASM_REWRITE_TAC[RATIONAL_ALT] THEN
+  DISCH_THEN(X_CHOOSE_THEN `q:real` MP_TAC) THEN
+  DISCH_THEN(CONJUNCTS_THEN2 MP_TAC STRIP_ASSUME_TAC) THEN
+  MATCH_MP_TAC MONO_EXISTS THEN X_GEN_TAC `m:num` THEN
+  MATCH_MP_TAC MONO_EXISTS THEN X_GEN_TAC `n:num` THEN
+  SUBGOAL_THEN `abs (q:real) = q` SUBST1_TAC THENL
+   [ASM_REAL_ARITH_TAC; ALL_TAC] THEN
+  STRIP_TAC THEN ASM_REWRITE_TAC[] THEN
+  FIRST_X_ASSUM SUBST_ALL_TAC THEN
+  SUBGOAL_THEN `(&0:real) < &n` ASSUME_TAC THENL
+   [ASM_SIMP_TAC[REAL_OF_NUM_LT; LE_1]; ALL_TAC] THEN
+  REPEAT(FIRST_X_ASSUM(MP_TAC o check (free_in `&m / &n` o concl))) THEN
+  ASM_SIMP_TAC[REAL_LT_LDIV_EQ; REAL_LT_RDIV_EQ] THEN REAL_ARITH_TAC);;
+
+let REAL_NUM_FRACTIONS_EQ = prove
+ (`!(x:real) (y:real). &0 < x /\
+         (!m n. &n * x < &m ==> &n * y < &m) /\
+         (!m n. &m < &n * x ==> &m < &n * y)
+         ==> y = x`,
+  REPEAT GEN_TAC THEN
+  DISCH_THEN(CONJUNCTS_THEN2 ASSUME_TAC
+   (CONJUNCTS_THEN2 (LABEL_TAC "h1") (LABEL_TAC "h2"))) THEN
+  MATCH_MP_TAC(REAL_ARITH `~((x:real) < y) /\ ~(y < x) ==> x = y`) THEN
+  CONJ_TAC THEN DISCH_TAC THENL
+   [MP_TAC(ISPECL [`max (&0) (y:real)`; `x:real`]
+     REAL_NUM_FRACTION_BETWEEN) THEN
+    ANTS_TAC THENL [ASM_REAL_ARITH_TAC; ALL_TAC] THEN
+    REWRITE_TAC[NOT_EXISTS_THM] THEN
+    MAP_EVERY X_GEN_TAC [`m:num`; `n:num`] THEN STRIP_TAC THEN
+    REMOVE_THEN "h2" (MP_TAC o SPECL [`m:num`; `n:num`]) THEN
+    ASM_REWRITE_TAC[REAL_NOT_LT] THEN
+    TRANS_TAC REAL_LE_TRANS `&n * max (&0) (y:real)` THEN
+    ASM_SIMP_TAC[REAL_LT_IMP_LE] THEN MATCH_MP_TAC REAL_LE_LMUL THEN
+    REAL_ARITH_TAC;
+    MP_TAC(ISPECL [`x:real`; `y:real`] REAL_NUM_FRACTION_BETWEEN) THEN
+    ANTS_TAC THENL [ASM_REAL_ARITH_TAC; ALL_TAC] THEN
+    REWRITE_TAC[NOT_EXISTS_THM] THEN
+    MAP_EVERY X_GEN_TAC [`m:num`; `n:num`] THEN STRIP_TAC THEN
+    REMOVE_THEN "h1" (MP_TAC o SPECL [`m:num`; `n:num`]) THEN
+    ASM_REWRITE_TAC[REAL_NOT_LT] THEN ASM_SIMP_TAC[REAL_LT_IMP_LE]]);;
 
 let RATIONAL_APPROXIMATION_STRADDLE = prove
  (`!x e. &0 < e
@@ -860,3 +917,22 @@ let (REAL_INTEGER_TAC:tactic) =
       (tac ORELSE
        (CONV_TAC(RAND_CONV REAL_POLY_CONV) THEN tac)) (asl,w)
     | _ -> failwith "REAL_INTEGER_TAC: Goal not of expected form");;
+
+(* ========================================================================= *)
+(* A function with period a has every integer multiple of a as a period.     *)
+(* ========================================================================= *)
+
+let REAL_PERIODIC_INTEGER_MULTIPLE = prove
+ (`!(f:real->A) a.
+        (!x. f(x + a) = f x) <=> (!x n. integer n ==> f(x + n * a) = f x)`,
+  REPEAT STRIP_TAC THEN EQ_TAC THENL
+   [ALL_TAC; MESON_TAC[INTEGER_CLOSED; REAL_MUL_LID]] THEN
+  DISCH_TAC THEN
+  SUBGOAL_THEN `!x n. f(x + &n * a) = (f:real->A) x` ASSUME_TAC THENL
+   [GEN_TAC THEN INDUCT_TAC THEN
+    ASM_REWRITE_TAC[REAL_MUL_LZERO; REAL_ADD_RID] THEN
+    ASM_REWRITE_TAC[GSYM REAL_OF_NUM_SUC; REAL_ADD_RDISTRIB;
+                    REAL_ADD_ASSOC; REAL_MUL_LID];
+    REWRITE_TAC[INTEGER_CASES] THEN REPEAT STRIP_TAC THEN
+    ASM_REWRITE_TAC[] THEN
+    ASM_MESON_TAC[REAL_ARITH `((x:real) + -- &n * a) + &n * a = x`]]);;

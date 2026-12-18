@@ -43,13 +43,13 @@ let PLANE_LINEAR_IMAGE_EQ = prove
     REWRITE_TAC[SET_RULE `{f a,f b,f c} = IMAGE f {a,b,c}`] THEN
     ASM_SIMP_TAC[AFFINE_HULL_LINEAR_IMAGE] THEN
     REPEAT(AP_TERM_TAC THEN ABS_TAC) THEN BINOP_TAC THENL
-     [ASM_MESON_TAC[COLLINEAR_LINEAR_IMAGE_EQ]; ASM SET_TAC[]]]);;
+     [ASM_SMT_TAC[COLLINEAR_LINEAR_IMAGE_EQ]; ASM SET_TAC[]]]);;
 
 let PLANE_LINEAR_IMAGE = prove
  (`!f:real^M->real^N p.
         linear f /\ plane p /\ (!x y. f x = f y ==> x = y)
         ==> plane(IMAGE f p)`,
-  MESON_TAC[PLANE_LINEAR_IMAGE_EQ]);;
+  SMT_TAC[PLANE_LINEAR_IMAGE_EQ]);;
 
 add_linear_invariants [PLANE_LINEAR_IMAGE_EQ];;
 
@@ -107,7 +107,7 @@ let ROTATION_PLANE_HORIZONTAL = prove
     ALL_TAC] THEN
   MATCH_MP_TAC LE_TRANS THEN EXISTS_TAC `dim {b - a:real^3,c - a}` THEN
   CONJ_TAC THENL
-   [ALL_TAC; ASM_MESON_TAC[LE_REFL; DIM_INJECTIVE_LINEAR_IMAGE;
+   [ALL_TAC; ASM_SMT_TAC[LE_REFL; DIM_INJECTIVE_LINEAR_IMAGE;
              ORTHOGONAL_TRANSFORMATION_INJECTIVE]] THEN
   MP_TAC(ISPEC `{b - a:real^3,c - a}` INDEPENDENT_BOUND_GENERAL) THEN
   SIMP_TAC[CARD_CLAUSES; FINITE_RULES; IN_SING; NOT_IN_EMPTY] THEN
@@ -187,7 +187,7 @@ let GEOM_HORIZONTAL_PLANE_RULE =
     ==> ((?a f. q a f) ==> (p <=> !a f. q a f ==> p' a f))` in
   fun tm ->
     let x,bod = dest_forall tm in
-    let th1 = EXISTS_GENVAR_RULE
+    let th1 = EXISTS_GENVARS_RULE [tm]
       (UNDISCH(ISPEC x ROTATION_HORIZONTAL_PLANE)) in
     let [a;f],tm1 = strip_exists(concl th1) in
     let [th_orth;th_det;th_im] = CONJUNCTS(ASSUME tm1) in
@@ -268,17 +268,21 @@ let NORM_PAD2D3D = prove
 
 (* ------------------------------------------------------------------------- *)
 (* Apply 3D->2D conversion to a goal. Take care to preserve variable names.  *)
+(* The intermediate bound variable is new to the term, free or bound.        *)
 (* ------------------------------------------------------------------------- *)
 
 let PAD2D3D_QUANTIFY_CONV =
-  let gv = genvar `:real^2` in
-  let pth = CONV_RULE (BINOP_CONV(BINDER_CONV(RAND_CONV(GEN_ALPHA_CONV gv))))
-                      QUANTIFY_PAD2D3D_THM in
-  let conv1 = GEN_REWRITE_CONV I [pth]
-  and dest_quant tm = try dest_forall tm with Failure _ -> dest_exists tm in
+  let conv1 gv =
+    GEN_REWRITE_CONV I
+     [CONV_RULE (BINOP_CONV(BINDER_CONV(RAND_CONV(GEN_ALPHA_CONV gv))))
+                QUANTIFY_PAD2D3D_THM]
+  and dest_quant tm = try dest_forall tm with Failure _ -> dest_exists tm
+  and ty2 = `:real^2` and ty3 = `:real^3` in
   fun tm ->
-    let th = conv1 tm in
-    let name = fst(dest_var(fst(dest_quant tm))) in
+    let v = fst(dest_quant tm) in
+    if type_of v <> ty3 then failwith "PAD2D3D_QUANTIFY_CONV" else
+    let th = conv1 (mk_genvar(genvar_index [tm],ty2)) tm in
+    let name = fst(dest_var v) in
     let ty = snd(dest_var(fst(dest_quant(rand(concl th))))) in
     CONV_RULE(RAND_CONV(GEN_ALPHA_CONV(mk_var(name,ty)))) th;;
 
@@ -353,7 +357,7 @@ let GEOM_HORIZONTAL_LINE_RULE =
   let sfn = GEN_REWRITE_RULE ONCE_DEPTH_CONV [sth] in
   fun tm ->
     let x,bod = dest_forall tm in
-    let th1 = EXISTS_GENVAR_RULE
+    let th1 = EXISTS_GENVARS_RULE [tm]
      (sfn(ISPEC x ROTATION_HORIZONTAL_LINE)) in
     let [a;f],tm1 = strip_exists(concl th1) in
     let th_orth,th2 = CONJ_PAIR(ASSUME tm1) in

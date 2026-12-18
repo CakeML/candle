@@ -25,7 +25,8 @@ let null_meta = (([]:term list),null_inst);;
 type goal = (string * thm) list * term;;
 
 let equals_goal ((a,w):goal) ((a',w'):goal) =
-  forall2 (fun (s,th) (s',th') -> s = s' && equals_thm th th') a a' && w = w';;
+  forall2 (fun (s,th) (s',th') -> s = s' && equals_thm th th') a a' &&
+  compare w w' = 0;;
 
 (* ------------------------------------------------------------------------- *)
 (* A justification function for a goalstate [A1 ?- g1; ...; An ?- gn],       *)
@@ -495,7 +496,7 @@ let (X_GEN_TAC: term -> tactic),
         let pat = vsubst[x',x] bod in
         let xth' = ASSUME pat in
         fun (asl,w) ->
-          let avoids = itlist (union o frees o concl o snd) asl
+          let avoids = itlist (union o thm_frees o snd) asl
                               (union (frees w) (thm_frees xth)) in
           if mem x' avoids then failwith "X_CHOOSE_TAC: invalid variable" else
           null_meta,[("",xth')::asl,w],
@@ -508,12 +509,20 @@ let (X_GEN_TAC: term -> tactic),
     fun i [th] -> EXISTS (instantiate i w,instantiate i t) th in
   X_GEN_TAC,X_CHOOSE_TAC,EXISTS_TAC;;
 
+(* ------------------------------------------------------------------------- *)
+(* GEN_TAC does what X_GEN_TAC does for the variable it chooses, but without *)
+(* the check that it is not free in the goal, which would only compute the   *)
+(* free variables of all the assumptions again.                              *)
+(* ------------------------------------------------------------------------- *)
+
 let (GEN_TAC: tactic) =
   fun (asl,w) ->
-    try let x = fst(dest_forall w) in
+    try let x,bod = dest_forall w in
         let avoids = itlist (union o thm_frees o snd) asl (frees w) in
         let x' = mk_primed_var avoids x in
-        X_GEN_TAC x' (asl,w)
+        let afn = CONV_RULE(GEN_ALPHA_CONV x) in
+        null_meta,[asl,vsubst[x',x] bod],
+        fun i [th] -> afn (GEN x' th)
     with Failure _ -> failwith "GEN_TAC";;
 
 let (CHOOSE_TAC: thm_tactic) =

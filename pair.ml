@@ -8,7 +8,7 @@
 (*                 (c) Copyright, Marco Maggesi 2015                         *)
 (* ========================================================================= *)
 
-needs "impconv.ml";;
+needs "smt.ml";;
 
 (* ------------------------------------------------------------------------- *)
 (* Constants implementing (or at least tagging) syntactic sugar.             *)
@@ -72,12 +72,7 @@ let SND_DEF = new_definition
 
 let PAIR_EQ = prove
  (`!(x:A) (y:B) a b. (x,y = a,b) <=> (x = a) /\ (y = b)`,
-  REPEAT GEN_TAC THEN EQ_TAC THENL
-   [REWRITE_TAC[COMMA_DEF] THEN
-    DISCH_THEN(MP_TAC o AP_TERM `REP_prod:A#B->A->B->bool`) THEN
-    REWRITE_TAC[REP_ABS_PAIR] THEN REWRITE_TAC[mk_pair_def; FUN_EQ_THM];
-    ALL_TAC] THEN
-  MESON_TAC[]);;
+  SMT_TAC[COMMA_DEF; REP_ABS_PAIR; mk_pair_def]);;
 
 let PAIR_SURJECTIVE = prove
  (`!p:A#B. ?x y. p = x,y`,
@@ -91,19 +86,11 @@ let PAIR_SURJECTIVE = prove
 
 let FST = prove
  (`!(x:A) (y:B). FST(x,y) = x`,
-  REPEAT GEN_TAC THEN REWRITE_TAC[FST_DEF] THEN
-  MATCH_MP_TAC SELECT_UNIQUE THEN GEN_TAC THEN BETA_TAC THEN
-  REWRITE_TAC[PAIR_EQ] THEN EQ_TAC THEN
-  STRIP_TAC THEN ASM_REWRITE_TAC[] THEN
-  EXISTS_TAC `y:B` THEN ASM_REWRITE_TAC[]);;
+  SMT_TAC[FST_DEF; PAIR_EQ]);;
 
 let SND = prove
  (`!(x:A) (y:B). SND(x,y) = y`,
-  REPEAT GEN_TAC THEN REWRITE_TAC[SND_DEF] THEN
-  MATCH_MP_TAC SELECT_UNIQUE THEN GEN_TAC THEN BETA_TAC THEN
-  REWRITE_TAC[PAIR_EQ] THEN EQ_TAC THEN
-  STRIP_TAC THEN ASM_REWRITE_TAC[] THEN
-  EXISTS_TAC `x:A` THEN ASM_REWRITE_TAC[]);;
+  SMT_TAC[PAIR_EQ; SND_DEF]);;
 
 let PAIR = prove
  (`!x:A#B. FST x,SND x = x`,
@@ -151,25 +138,47 @@ let the_definitions = ref
   EXISTS_UNIQUE_DEF; NOT_DEF; F_DEF; OR_DEF; EXISTS_DEF; FORALL_DEF; IMP_DEF;
   AND_DEF; T_DEF];;
 
+(* ------------------------------------------------------------------------- *)
+(* The arguments that are variables are used as they are, so that the        *)
+(* underlying definition has the user's variables, and each tuple is         *)
+(* replaced by a new variable p (or p0, p1, ...), named apart from all the   *)
+(* variables of the definition. If some variable occurs more than once in    *)
+(* the arguments, all the arguments are replaced, so that the first          *)
+(* occurrence is the one that counts, as in the old behaviour.               *)
+(* ------------------------------------------------------------------------- *)
+
 let new_definition =
-  let depair =
-    let rec depair gv arg =
-      try let l,r = dest_pair arg in
-          (depair (list_mk_icomb "FST" [gv]) l) @
-          (depair (list_mk_icomb "SND" [gv]) r)
-      with Failure _ -> [gv,arg] in
-    fun arg -> let gv = genvar(type_of arg) in
-               gv,depair gv arg in
+  let rec depair gv arg =
+    try let l,r = dest_pair arg in
+        (depair (list_mk_icomb "FST" [gv]) l) @
+        (depair (list_mk_icomb "SND" [gv]) r)
+    with Failure _ -> [gv,arg] in
+  let rec vars tm acc =
+    if is_var tm then tm::acc else
+    if is_comb tm then vars (rator tm) (vars (rand tm) acc) else acc in
+  let rec assign rns args pvs =
+    match rns,args with
+      true::orns,_::oargs -> hd pvs::assign orns oargs (tl pvs)
+    | false::orns,a::oargs -> a::assign orns oargs pvs
+    | _ -> [] in
   fun tm ->
     let avs,def = strip_forall tm in
-    try let th,th' = tryfind (fun th -> th,PART_MATCH I th def)
+    try if not(is_const(fst(strip_comb(lhs def)))) then fail() else
+        let th,th' = tryfind (fun th -> th,PART_MATCH I th def)
                              (!the_definitions) in
         ignore(PART_MATCH I th' (snd(strip_forall(concl th))));
         warn true "Benign redefinition"; GEN_ALL (GENL avs th')
     with Failure _ ->
         let l,r = dest_eq def in
         let fn,args = strip_comb l in
-        let gargs,reps = (I F_F unions) (unzip(map depair args)) in
+        let avs' = itlist vars args [] in
+        let rns = if length(setify avs') = length avs'
+                  then map (not o is_var) args else map (K true) args in
+        let pvs = make_args "p" (variables def)
+                    (map (type_of o snd) (filter fst (zip rns args))) in
+        let gargs = assign rns args pvs in
+        let reps = unions(map2 (fun g a -> if g = a then [] else depair g a)
+                               gargs args) in
         let l' = list_mk_comb(fn,gargs) and r' = subst reps r in
         let th1 = new_definition (mk_eq(l',r')) in
         let slist = zip args gargs in
@@ -224,8 +233,12 @@ let GEN_BETA_CONV =
     let avs,eqn = strip_forall ourcj in
     let con',args = strip_comb(rand eqn) in
     let aargs,zargs = chop_list (length avs) args in
-    let gargs = map (genvar o type_of) zargs in
-    let gcon = genvar(itlist (mk_fun_ty o type_of) avs (type_of(rand eqn))) in
+    let gcon,gargs =
+      match genvars [concl sth]
+              (itlist (mk_fun_ty o type_of) avs (type_of(rand eqn))::
+               map type_of zargs) with
+        gcon::gargs -> gcon,gargs
+      | [] -> failwith "create_projections" in
     let bth =
       INST [list_mk_abs(aargs @ gargs,list_mk_comb(gcon,avs)),con'] sth in
     let cth = el n (CONJUNCTS(ASSUME(snd(strip_exists(concl bth))))) in
@@ -259,20 +272,50 @@ let GEN_BETA_CONV =
       let sths = create_iterated_projections (lhand(concl arth)) in
       map (CONV_RULE(RAND_CONV(SUBS_CONV[arth]))) sths) arths in
     unions' equals_thm ths in
+  (* ----------------------------------------------------------------------- *)
+  (* When the pattern is a tuple of distinct variables, the function used as *)
+  (* the witness is UNCURRY (\x1. UNCURRY (\x2. ... (\xn-1 xn. bod))), with  *)
+  (* |- pat (x1,...,xn) = bod proved in linearly many steps, instead of a    *)
+  (* function built with projections for all the variables, which takes time *)
+  (* cubic in their number. The other steps are the same.                    *)
+  (* ----------------------------------------------------------------------- *)
+  let unc_tm = mk_const("UNCURRY",[]) in
+  let rec tuple_vars tm =
+    if is_var tm then [tm] else
+    let l,r = dest_pair tm in tuple_vars l @ tuple_vars r in
+  let rec mk_uncurried p b =
+    if is_var p then mk_abs(p,b) else
+    let s,t = dest_pair p in
+    mk_icomb(unc_tm,mk_uncurried s (mk_uncurried t b)) in
+  let rec UNCURRIED_CONV p w =
+    if is_var p then BETA_CONV(mk_comb(w,p)) else
+    let s,t = dest_pair p in
+    let f = rand w in
+    let th1 = ISPECL [f;s;t] UNCURRY_DEF in
+    let th2 = UNCURRIED_CONV s f in
+    TRANS th1 (TRANS (AP_THM th2 t) (UNCURRIED_CONV t (rand(concl th2)))) in
   let GEN_BETA_CONV tm =
     try BETA_CONV tm with Failure _ ->
     let l,r = dest_comb tm in
     let vstr,bod = dest_gabs l in
     let instn = term_match [] vstr r in
-    let prjs = create_iterated_projections vstr in
-    let th1 = SUBS_CONV prjs bod in
-    let bod' = rand(concl th1) in
-    let gv = genvar(type_of vstr) in
-    let pat = mk_abs(gv,subst[gv,vstr] bod') in
-    let th2 = TRANS (BETA_CONV (mk_comb(pat,vstr))) (SYM th1) in
+    let pat,th2 =
+      let vs = try tuple_vars vstr with Failure _ -> [] in
+      if vs <> [] && length(setify vs) = length vs then
+        let pat = mk_uncurried vstr bod in pat,UNCURRIED_CONV vstr pat else
+      let prjs = create_iterated_projections vstr in
+      let th1 = SUBS_CONV prjs bod in
+      let bod' = rand(concl th1) in
+      let gv = mk_genvar(genvar_index [vstr; bod'],type_of vstr) in
+      let pat = mk_abs(gv,subst[gv,vstr] bod') in
+      pat,TRANS (BETA_CONV (mk_comb(pat,vstr))) (SYM th1) in
     let avs = fst(strip_forall(body(rand l))) in
     let th3 = GENL (fst(strip_forall(body(rand l)))) th2 in
-    let efn = genvar(type_of pat) in
+    (* The bound variable of the generalized abstraction is used again, so   *)
+    (* that the left-hand side of the result is the term itself.             *)
+    let efn = let f = bndvar(rand l) in
+              if type_of f = type_of pat && not(vfree_in f (concl th3)) then f
+              else mk_genvar(genvar_index [concl th3],type_of pat) in
     let th4 = EXISTS(mk_exists(efn,subst[efn,pat] (concl th3)),pat) th3 in
     let th5 = CONV_RULE(funpow (length avs + 1) BINDER_CONV GEQ_CONV) th4 in
     let th6 = CONV_RULE BETA_CONV (GABS_RULE th5) in
@@ -284,6 +327,18 @@ let GEN_BETA_CONV =
 (* ------------------------------------------------------------------------- *)
 
 extend_basic_convs("GEN_BETA_CONV",(`GABS (\a. b) c`,GEN_BETA_CONV));;
+
+(* ------------------------------------------------------------------------- *)
+(* The same for the SMT rule, which also expands "let", and gets PAIR as a   *)
+(* lemma to instantiate (injectivity of pairing comes with the recursive     *)
+(* types: "ind_types.ml").                                                   *)
+(* ------------------------------------------------------------------------- *)
+
+extend_smt_convs [`GABS (\a. b) c`,GEN_BETA_CONV];;
+
+extend_smt_rewrites [LET_DEF; LET_END_DEF];;
+
+extend_smt_lemmas [PAIR];;
 
 inductive_type_store :=
  ("prod",(1,pair_INDUCT,pair_RECURSION))::(!inductive_type_store);;
@@ -455,7 +510,7 @@ let (LET_TAC:tactic) =
   and PROVE_DEPAIRING_EXISTS =
     let pth = prove
      (`((x,y) = a) <=> (x = FST a) /\ (y = SND a)`,
-      MESON_TAC[PAIR; PAIR_EQ]) in
+      SMT_TAC[PAIR; PAIR_EQ]) in
     let rewr1_CONV = GEN_REWRITE_CONV TOP_DEPTH_CONV [pth]
     and rewr2_RULE = GEN_REWRITE_RULE (LAND_CONV o DEPTH_CONV)
                       [TAUT `(x = x) <=> T`; TAUT `a /\ T <=> a`] in

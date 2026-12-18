@@ -205,6 +205,72 @@ let augment(Prover(_,aug)) thms = aug thms;;
 let apply_prover(Prover(conv,_)) tm = conv tm;;
 
 (* ------------------------------------------------------------------------- *)
+(* A prover for existential goals ?x1 ... xn. p1 /\ ... /\ pk that picks the *)
+(* witnesses so that each pi is a fact from the context, in the style of     *)
+(* Don Syme's SATISFY in hol98. It works constructively: the theorem it      *)
+(* returns is the instance |- p1' /\ ... /\ pk' with the witnesses plugged   *)
+(* in, not the existential itself, so the witnesses can be read off by       *)
+(* matching. This is used to instantiate extra variables in conditions. The  *)
+(* facts are only extracted from the context theorems when first needed.     *)
+(* ------------------------------------------------------------------------- *)
+
+let satisfy_prover =
+  let t_tm = `T` in
+  let rec facts_of th acc =
+    let tm = concl th in
+    if is_forall tm then facts_of (SPEC_ALL th) acc
+    else if is_conj tm
+    then facts_of (CONJUNCT1 th) (facts_of (CONJUNCT2 th) acc)
+    else if is_imp tm || tm = t_tm then acc else th::acc in
+  let rec satisfy facts vs (bcs,insts,_ as i) cjs =
+    match cjs with
+      [] -> i
+    | c::ocjs ->
+        let c' = instantiate i c in
+        let lconsts = subtract (frees c') vs in
+        tryfind (fun th ->
+          let bcs',insts',tyin = term_match lconsts c' (concl th) in
+          if exists (fun (ty,v) -> ty <> v) tyin then fail() else
+          satisfy facts vs (bcs'@bcs,insts'@insts,[]) ocjs) facts in
+  let rec prove facts tm =
+    if is_conj tm then CONJ (prove facts (lhand tm)) (prove facts (rand tm))
+    else find (fun th -> aconv (concl th) tm) facts in
+  let apply lfacts tm =
+    let vs,bod = strip_exists tm in
+    if vs = [] then failwith "satisfy_prover" else
+    let facts = Lazy.force lfacts in
+    (* The vs are renamed apart from the term and the facts, so that the     *)
+    (* matching cannot confuse them with variables of the facts.             *)
+    let gvs = genvars (tm::map concl facts) (map type_of vs) in
+    let gbod = vsubst (zip gvs vs) bod in
+    let i = satisfy facts gvs ([],[],[]) (conjuncts gbod) in
+    prove facts (instantiate i gbod) in
+  mk_prover apply
+            (fun lfacts thl -> lazy(itlist facts_of thl (Lazy.force lfacts)))
+            (lazy []);;
+
+(* ------------------------------------------------------------------------- *)
+(* Find an instantiation of the variables vs in a term tm by getting one of  *)
+(* the provers to prove "?vs. <the conjuncts of tm involving vs>" in that    *)
+(* constructive way. Any existential quantifiers round tm are treated in the *)
+(* same way, so they can be "seen through" when choosing the instantiation.  *)
+(* Proving the instance of tm is left to the caller.                         *)
+(* ------------------------------------------------------------------------- *)
+
+let find_witnesses provers vs tm : instantiation =
+  let evs,bod = strip_exists tm in
+  let avs = vs @ evs in
+  let p = list_mk_conj(filter (fun c -> exists (C vfree_in c) avs)
+                              (conjuncts bod)) in
+  let q = list_mk_exists(avs,p) and lconsts = subtract (frees p) avs in
+  let restrict l = filter (fun (_,v) -> mem v vs) l in
+  tryfind (fun pr ->
+    let bcs,insts,tyin = term_match lconsts p (concl(apply_prover pr q)) in
+    if exists (fun (ty,v) -> ty <> v) tyin then fail()
+    else restrict bcs,restrict insts,[])
+  provers;;
+
+(* ------------------------------------------------------------------------- *)
 (* Type of simpsets. We have a convnet containing rewrites (implicational    *)
 (* and otherwise), other term-indexed context-free conversions like          *)
 (* BETA_CONV, and congruence rules. Then there is a list of provers that     *)
@@ -223,15 +289,38 @@ type simpset =
 and strategy = simpset -> int -> term -> thm;;
 
 (* ------------------------------------------------------------------------- *)
-(* Very simple prover: recursively simplify then try provers.                *)
+(* Very simple prover: recursively simplify then try provers. For a goal     *)
+(* ?x1 ... xn. p we first try to find witnesses using the provers and then   *)
+(* prove the instance of p recursively. Since provers may return instances   *)
+(* for existential goals, EXISTS_INSTANCE turns these into the existential.  *)
 (* ------------------------------------------------------------------------- *)
 
-let basic_prover strat (Simpset(net,prover,provers,rewmaker) as ss) lev tm =
-  let sth = try strat ss lev tm with Failure _ -> REFL tm in
-  try EQT_ELIM sth
-  with Failure _ ->
-    let tth = tryfind (fun pr -> apply_prover pr (rand(concl sth))) provers in
-    EQ_MP (SYM sth) tth;;
+let basic_prover =
+  let EXISTS_INSTANCE tm th =
+    if aconv (concl th) tm then th else
+    let vs,bod = strip_exists tm in
+    let i = term_match (subtract (frees bod) vs) bod (concl th) in
+    let rec build tm ws =
+      match ws with
+        [] -> if aconv (concl th) tm then th else fail()
+      | w::ows -> let v,b = dest_exists tm in
+                  EXISTS (tm,w) (build (vsubst [w,v] b) ows) in
+    build tm (map (instantiate i) vs) in
+  let rec basic_prover strat (Simpset(net,prover,provers,rewmaker) as ss)
+                       lev tm =
+    try let vs,bod = strip_exists tm in
+        if vs = [] then fail() else
+        let i = find_witnesses provers vs bod in
+        EXISTS_INSTANCE tm (basic_prover strat ss lev (instantiate i bod))
+    with Failure _ ->
+    let sth = try strat ss lev tm with Failure _ -> REFL tm in
+    try EQT_ELIM sth
+    with Failure _ ->
+      let tm' = rand(concl sth) in
+      let tth = tryfind (fun pr -> EXISTS_INSTANCE tm' (apply_prover pr tm'))
+                        provers in
+      EQ_MP (SYM sth) tth in
+  basic_prover;;
 
 (* ------------------------------------------------------------------------- *)
 (* Functions for changing or augmenting components of simpsets.              *)
@@ -270,42 +359,122 @@ let AUGMENT_SIMPSET cth (Simpset(net,prover,provers,rewmaker)) =
   Simpset(net',prover,provers',rewmaker);;
 
 (* ------------------------------------------------------------------------- *)
-(* Depth conversions.                                                        *)
+(* Depth conversions. When a conditional rewrite is applied, any variables   *)
+(* in the condition that are not fixed by matching the LHS (and are not free *)
+(* in the term or the hypotheses) are first instantiated, if possible, using *)
+(* find_witnesses, before the prover is called on the condition. Since that  *)
+(* can fix the RHS late, such an instance is checked much as net_of_thm      *)
+(* checks rewrites: the LHS must not occur in the RHS, and if the instance   *)
+(* is permutative it must decrease in the term ordering.                     *)
+(*                                                                           *)
+(* The body of an abstraction \v. b is simplified with v as it is and, if    *)
+(* the result has a hypothesis in which v is free (a fact of the context     *)
+(* about a free variable named like v) so that ABS fails, again with a       *)
+(* variable _vk for v, numbered apart from the variables of b and of the     *)
+(* hypotheses at hand (as in ABS_CONV); under n such binders that took up to *)
+(* 2^n passes. Now the first pass is abandoned as soon as a step that is     *)
+(* sure to be part of its result has such a hypothesis. The passes under way *)
+(* are kept on a stack of frames, and a step is sure to reach a frame unless *)
+(* a frame in between can still discard it: a congruence rule may fail after *)
+(* a successful simplification, by GENL for the bound variables of an        *)
+(* antecedent, or by GEN_PART_MATCH when its right-hand side is not a        *)
+(* variable. (An abstraction in between that takes the renaming route also   *)
+(* discards its first pass, but it does so at the first step with a          *)
+(* hypothesis in which its own variable is free, and the steps before that   *)
+(* one are made again in its second pass, so they do reach the frames around *)
+(* it.) Steps in side-condition proofs and witness searches do not count. An *)
+(* antecedent fails at once in the same way when its bound variables are     *)
+(* free in a hypothesis that is sure to reach it, as GENL would then make it *)
+(* fail. The results are the same as before.                                 *)
 (* ------------------------------------------------------------------------- *)
+
+exception Simp_abandon of (term list * term list * bool);;
 
 let ONCE_DEPTH_SQCONV,DEPTH_SQCONV,REDEPTH_SQCONV,
     TOP_DEPTH_SQCONV,TOP_SWEEP_SQCONV =
+  let frames = ref ([]:(term list * term list * bool) list) in
+  let within f g x =
+    let old = !frames in
+    frames := f::old;
+    try let y = g x in frames := old; y
+    with e -> frames := old; raise e in
+  let barrier = ([],[],true) in
+  let commit th =
+    let hs = hyp th in
+    if hs = [] then () else
+    let rec scan inner fs =
+      match fs with
+        [] -> ()
+      | ((vs,cxts,stop) as f)::ofs ->
+          let inner' = cxts @ inner in
+          if exists (fun h -> exists (fun v -> vfree_in v h) vs &&
+                              not(exists (aconv h) inner')) hs
+          then raise (Simp_abandon f)
+          else if stop then () else scan inner' ofs in
+    scan [] (!frames) in
+  let nonlooping th =
+    let l,r = dest_eq(rand(concl th)) in
+    let matchable = can o term_match (freesl(hyp th)) in
+    not(free_in l r) &&
+    (not(matchable l r && matchable r l) || term_order l r) in
   let IMP_REWRITES_CONV strat (Simpset(net,prover,provers,rewmaker) as ss) lev
                         pconvs tm =
     tryfind (fun (n,cnv) ->
       if n >= 4 then fail() else
       let th = cnv tm in
       let etm = concl th in
-      if is_eq etm then th else
+      if is_eq etm then (commit th; th) else
       if lev <= 0 then failwith "IMP_REWRITES_CONV: Too deep" else
-      let cth = prover strat ss (lev-1) (lhand etm) in
-      MP th cth) pconvs in
-  let rec RUN_SUB_CONV strat ss lev triv th =
+      let cnd = lhand etm in
+      let mvs = subtract (frees cnd) (union (frees tm) (freesl(hyp th))) in
+      let th' =
+        if mvs = [] then th else
+        let th1 =
+          try INSTANTIATE (within barrier (find_witnesses provers mvs) cnd) th
+          with Failure _ -> th in
+        if nonlooping th1 then th1
+        else if th1 != th && nonlooping th then th
+        else failwith "IMP_REWRITES_CONV: looping instance" in
+      let cth = within barrier (prover strat ss (lev-1)) (lhand(concl th')) in
+      let th'' = MP th' cth in
+      commit th''; th'') pconvs in
+  let dest_antecedent ant =
+    let avs,bod = strip_forall ant in
+    try avs,None,dest_eq bod with Failure _ ->
+    let cxt,deq = dest_imp bod in avs,Some cxt,dest_eq deq in
+  let safe_antecedents th =
+    let ants = fst(splitlist dest_imp (concl th)) in
+    let rhss = map (fun a -> let avs,_,(_,t') = dest_antecedent a in
+                             if avs = [] && is_var t' then t' else fail())
+                   ants in
+    length(setify rhss) = length rhss in
+  let rec RUN_SUB_CONV strat ss lev safe triv th =
     let tm = concl th in
     if is_imp tm then
-      let subtm = lhand tm in
-      let avs,bod = strip_forall subtm in
-      let (t,t'),ss',mk_fun =
-        try dest_eq bod,ss,I with Failure _ ->
-        let cxt,deq = dest_imp bod in
-        dest_eq deq,AUGMENT_SIMPSET (ASSUME cxt) ss,DISCH cxt in
-      let eth,triv' = try strat ss' lev t,false with Failure _ -> REFL t,triv in
+      let avs,cxto,(t,t') = dest_antecedent(lhand tm) in
+      let ss',mk_fun,cxts =
+        match cxto with
+          None -> ss,I,[]
+        | Some cxt -> AUGMENT_SIMPSET (ASSUME cxt) ss,DISCH cxt,[cxt] in
+      let f = (avs,cxts,not safe) in
+      let eth,triv' =
+        try within f (fun t -> try strat ss' lev t,false
+                               with Failure _ -> REFL t,triv) t
+        with Simp_abandon f' when f' == f ->
+          failwith "RUN_SUB_CONV: bound variable free in a hypothesis" in
       let eth' = GENL avs (mk_fun eth) in
       let th' = if is_var t' then INST [rand(concl eth),t'] th
                 else GEN_PART_MATCH lhand th (concl eth') in
       let th'' = MP th' eth' in
-      RUN_SUB_CONV strat ss lev triv' th''
+      RUN_SUB_CONV strat ss lev safe triv' th''
     else if triv then fail() else th in
   let GEN_SUB_CONV strat ss lev pconvs tm =
     try tryfind (fun (n,cnv) ->
           if n < 4 then fail() else
           let th = cnv tm in
-          RUN_SUB_CONV strat ss lev true th) pconvs
+          let safe = can safe_antecedents th in
+          let th' = RUN_SUB_CONV strat ss lev safe true th in
+          commit th'; th') pconvs
     with Failure _ ->
         if is_comb tm then
           let l,r = dest_comb tm in
@@ -315,16 +484,28 @@ let ONCE_DEPTH_SQCONV,DEPTH_SQCONV,REDEPTH_SQCONV,
           with Failure _ -> AP_TERM l (strat ss lev r)
         else if is_abs tm then
           let v,bod = dest_abs tm in
-          let th = strat ss lev bod in
-          try ABS v th with Failure _ ->
-          let gv = genvar(type_of v) in
-          let gbod = vsubst[gv,v] bod in
-          let gth = ABS gv (strat ss lev gbod) in
-          let gtm = concl gth in
-          let l,r = dest_eq gtm in
-          let v' = variant (frees gtm) v in
-          let l' = alpha v' l and r' = alpha v' r in
-          EQ_MP (ALPHA gtm (mk_eq(l',r'))) gth
+          let via_fresh avoid =
+            let attempt avoid =
+              let gv = mk_genvar(genvar_index avoid,type_of v) in
+              gv,strat ss lev (vsubst[gv,v] bod) in
+            let gth =
+              let gv,gth = attempt avoid in
+              try ABS gv gth with Failure _ ->
+              let gv',gth' = attempt (avoid @ hyp gth) in
+              ABS gv' gth' in
+            let gtm = concl gth in
+            let l,r = dest_eq gtm in
+            let v' = variant (frees gtm) v in
+            let l' = alpha v' l and r' = alpha v' r in
+            EQ_MP (ALPHA gtm (mk_eq(l',r'))) gth in
+          let f = ([v],[],false) in
+          let th =
+            match (try Some(within f (strat ss lev) bod)
+                   with Simp_abandon f' when f' == f -> None) with
+              Some th -> (try ABS v th
+                          with Failure _ -> via_fresh(bod::hyp th))
+            | None -> via_fresh [bod] in
+          commit th; th
         else failwith "GEN_SUB_CONV" in
   let rec ONCE_DEPTH_SQCONV
        (Simpset(net,prover,provers,rewmaker) as ss) lev tm =
@@ -356,12 +537,26 @@ let ONCE_DEPTH_SQCONV,DEPTH_SQCONV,REDEPTH_SQCONV,
     with Failure _ -> th in
   let rec TOP_DEPTH_SQCONV (Simpset(net,prover,provers,rewmaker) as ss) lev tm =
     let pconvs = lookup tm net in
-    let th1 =
-      try IMP_REWRITES_CONV TOP_DEPTH_SQCONV ss lev pconvs tm
-      with Failure _ -> GEN_SUB_CONV TOP_DEPTH_SQCONV ss lev pconvs tm in
-    try let th2 = TOP_DEPTH_SQCONV ss lev (rand(concl th1)) in
-            TRANS th1 th2
-    with Failure _ -> th1 in
+    try let th1 = IMP_REWRITES_CONV TOP_DEPTH_SQCONV ss lev pconvs tm in
+        try TRANS th1 (TOP_DEPTH_SQCONV ss lev (rand(concl th1)))
+        with Failure _ -> th1
+    with Failure _ ->
+    let th1 = GEN_SUB_CONV TOP_DEPTH_SQCONV ss lev pconvs tm in
+    let tm1 = rand(concl th1) in
+    let pconvs1 = lookup tm1 net in
+    (* If no congruence rule is stored for a combination or for the result   *)
+    (* of simplifying its operator and operand, then the operator and        *)
+    (* operand of the result are already simplified, so only the rewrites at *)
+    (* its top are tried. Otherwise the result is simplified again from the  *)
+    (* top: a congruence rule may leave a subterm such as the range of a sum *)
+    (* alone or give it a new context.                                       *)
+    if is_comb tm && forall (fun (n,_) -> n < 4) (pconvs @ pconvs1) then
+      try let th2 = IMP_REWRITES_CONV TOP_DEPTH_SQCONV ss lev pconvs1 tm1 in
+          try TRANS th1 (TRANS th2 (TOP_DEPTH_SQCONV ss lev (rand(concl th2))))
+          with Failure _ -> TRANS th1 th2
+      with Failure _ -> th1
+    else
+      try TRANS th1 (TOP_DEPTH_SQCONV ss lev tm1) with Failure _ -> th1 in
   let rec TOP_SWEEP_SQCONV (Simpset(net,prover,provers,rewmaker) as ss) lev tm =
     let pconvs = lookup tm net in
     try let th1 = IMP_REWRITES_CONV TOP_SWEEP_SQCONV ss lev pconvs tm in
@@ -369,8 +564,9 @@ let ONCE_DEPTH_SQCONV,DEPTH_SQCONV,REDEPTH_SQCONV,
             TRANS th1 th2
         with Failure _ -> th1
     with Failure _ -> GEN_SUB_CONV TOP_SWEEP_SQCONV ss lev pconvs tm in
-  ONCE_DEPTH_SQCONV,DEPTH_SQCONV,REDEPTH_SQCONV,
-  TOP_DEPTH_SQCONV,TOP_SWEEP_SQCONV;;
+  let shield (strat:strategy) ss lev tm = within barrier (strat ss lev) tm in
+  shield ONCE_DEPTH_SQCONV,shield DEPTH_SQCONV,shield REDEPTH_SQCONV,
+  shield TOP_DEPTH_SQCONV,shield TOP_SWEEP_SQCONV;;
 
 (* ------------------------------------------------------------------------- *)
 (* Maintenence of basic rewrites and conv nets for rewriting.                *)
@@ -501,15 +697,25 @@ let SIMPLIFY_CONV ss = GEN_SIMPLIFY_CONV TOP_DEPTH_SQCONV ss 3;;
 (* Simple but useful default version.                                        *)
 (* ------------------------------------------------------------------------- *)
 
-let empty_ss = Simpset(empty_net,basic_prover,[],mk_rewrites true);;
+let empty_ss =
+  Simpset(empty_net,basic_prover,[satisfy_prover],mk_rewrites true);;
 
 let basic_ss =
   let rewmaker = mk_rewrites true in
+  (* The basic net with the basic congruences, made again only when one of *)
+  (* them has changed, instead of entering the congruences at every call.  *)
+  let cong_net =
+    let memo = ref ([],empty_net,empty_net) in
+    fun () ->
+      let congs = basic_congs() and net = basic_net() in
+      let congs0,net0,cnet0 = !memo in
+      if congs0 == congs && net0 == net then cnet0 else
+      let cnet = itlist net_of_cong congs net in
+      (memo := (congs,net,cnet); cnet) in
   fun thl ->
     let cthms = itlist rewmaker thl [] in
-    let net' = itlist (net_of_thm true) cthms (basic_net()) in
-    let net'' = itlist net_of_cong (basic_congs()) net' in
-  Simpset(net'',basic_prover,[],rewmaker);;
+    let net' = itlist (net_of_thm true) cthms (cong_net()) in
+  Simpset(net',basic_prover,[satisfy_prover],rewmaker);;
 
 let SIMP_CONV thl = SIMPLIFY_CONV (basic_ss []) thl;;
 
