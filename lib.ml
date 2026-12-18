@@ -111,6 +111,11 @@ let rec repeat f x =
 
 exception Unchanged;;
 
+let pp_exn e =
+  match e with
+  | Unchanged -> Pretty_printer.token "Unchanged"
+  | _ -> pp_exn e;;
+
 (* ------------------------------------------------------------------------- *)
 (* Various versions of list iteration.                                       *)
 (* ------------------------------------------------------------------------- *)
@@ -448,7 +453,7 @@ let warn cond s =
 (* ------------------------------------------------------------------------- *)
 
 let verbose = ref true;;
-let report_timing = ref true;;
+let report_timing = ref false;;
 
 (* ------------------------------------------------------------------------- *)
 (* Switchable version of "report".                                           *)
@@ -622,7 +627,9 @@ let applyd =
                   if c = 0 then b else if c > 0 then apply_listd t d x else d x
     | [] -> d x in
   fun f d x ->
-    let k = Hashtbl.hash x in
+    (* Upstream: let k = Hashtbl.hash x in
+       CakeML has no polymorphic hash, so every binding goes in one leaf. *)
+    let k = 0 in
     let rec look t =
       match t with
         Leaf(h,l) when h = k -> apply_listd l d x
@@ -652,7 +659,9 @@ let undefine =
           if t' == t then l else ab::t'
     | [] -> [] in
   fun x ->
-    let k = Hashtbl.hash x in
+    (* Upstream: let k = Hashtbl.hash x in
+       CakeML has no polymorphic hash, so every binding goes in one leaf. *)
+    let k = 0 in
     let rec und t =
       match t with
         Leaf(h,l) when h = k ->
@@ -702,7 +711,9 @@ let (|->),combine =
           let y = op y1 y2 and l = combine_list op z t1 t2 in
           if z(y) then l else (x1,y)::l in
   let (|->) x y =
-    let k = Hashtbl.hash x in
+    (* Upstream: let k = Hashtbl.hash x in
+       CakeML has no polymorphic hash, so every binding goes in one leaf. *)
+    let k = 0 in
     let rec upd t =
       match t with
         Empty -> Leaf (k,[x,y])

@@ -862,7 +862,7 @@ let EXP_EQ_MOD_CONV =
 (* HOL checking of such a certificate. We retain a cache for efficiency.     *)
 (* ------------------------------------------------------------------------- *)
 
-let prime_theorem_cache = ref [];;
+let prime_theorem_cache = ref ([]: (num * thm) list);;
 
 let rec lookup_under_num n l =
   if l = [] then failwith "lookup_under_num" else

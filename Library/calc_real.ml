@@ -1726,7 +1726,9 @@ let ELIMINATE_DEF =
 (* Overall conversion.                                                       *)
 (* ------------------------------------------------------------------------- *)
 
-let realcalc_cache = ref [];;
+let realcalc_cache =
+  ref ([]: (term * (((num * num) ref * (num -> num)) *
+                    ((num * thm) ref * (num -> thm)))) list);;
 
 let REALCALC_CONV,thm_eval,raw_eval,thm_wrap =
   let a_tm = `a:real` and n_tm = `n:num` and n'_tm = `n':num`

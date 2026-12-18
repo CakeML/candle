@@ -485,7 +485,7 @@ let REAL_LINEAR_PROVER =
     let _,proof = linear_prover(eq_pols,le_pols',lt_pols') in
     let le' = le @ map (fun a -> INST [rand a,n_tm] pth) aliens in
     let lt' = lt @ map (fun a -> INST [dest_suc_alien a,n_tm] pth_suc) suc_aliens in
-    translator (eq,le',lt') proof;;
+    (translator (eq,le',lt') proof : thm);;
 
 (* ------------------------------------------------------------------------- *)
 (* Bootstrapping REAL_ARITH: trivial abs-elim and only integer constants.    *)

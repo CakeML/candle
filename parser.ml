@@ -22,6 +22,11 @@ parse_as_infix (",",(14,"right"));;
 
 exception Noparse;;
 
+let pp_exn e =
+  match e with
+  | Noparse -> Pretty_printer.token "Noparse"
+  | _ -> pp_exn e;;
+
 let (|||) parser1 parser2 input =
   try parser1 input
   with Noparse -> parser2 input;;

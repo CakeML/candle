@@ -995,13 +995,16 @@ let csdp nblocks blocksizes obj mats =
 (* 3D versions of matrix operations to consider blocks separately.           *)
 (* ------------------------------------------------------------------------- *)
 
-let bmatrix_add = combine (+/) (fun x -> x =/ num 0);;
+let bmatrix_add : (int*int*int,num)func -> (int*int*int,num)func ->
+                  (int*int*int,num)func =
+  combine (+/) (fun x -> x =/ num 0);;
 
 let bmatrix_cmul c bm =
   if c =/ num 0 then undefined
   else mapf (fun x -> c */ x) bm;;
 
-let bmatrix_neg = bmatrix_cmul (num(-1));;
+let bmatrix_neg : (int*int*int,num)func -> (int*int*int,num)func =
+  bmatrix_cmul (num(-1));;
 
 let bmatrix_sub m1 m2 = bmatrix_add m1 (bmatrix_neg m2);;
 

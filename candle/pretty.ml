@@ -290,13 +290,6 @@ module Pretty = struct
 
   let margin = ref 60;;
 
-  let print_stdout printer data =
-    let st = Pretty_imp.empty () in
-    printer st data;
-    let tok = Pretty_imp.to_token st in
-    let apps = Pretty_core.print (!margin) tok in
-    App_list.iter Text_io.print apps;;
-
   (* Outputs what st holds, laid out within margin m, closing any open
      blocks, and empties it. *)
   let flush_to out m (Pretty_imp.St qs) =
@@ -312,20 +305,6 @@ module Pretty = struct
         let tok = Pretty_imp.to_token st in
         qs := [Pretty_imp.tq_empty 0 Pretty_imp.C_block];
         App_list.iter out (Pretty_core.print m tok);;
-
-  let print_with_fmt printer fmt data =
-    let st = Pretty_imp.empty () in
-    printer st data;
-    let tok = Pretty_imp.to_token st in
-    let apps = Pretty_core.print (!margin) tok in
-    App_list.iter (Text_io.output fmt) apps;;
-
-  let print_to_string printer data =
-    let st = Pretty_imp.empty () in
-    printer st data;
-    let tok = Pretty_imp.to_token st in
-    let apps = Pretty_core.print (!margin) tok in
-    App_list.concat apps;;
 
 end;; (* struct *)
 

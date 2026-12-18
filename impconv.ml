@@ -1051,12 +1051,12 @@ let rec UNCHANGED_OF_FAIL_CTXIMPCONV (c:imp_conv with_context) =
     UNCHANGED_OF_FAIL_CTXIMPCONV o augment c,
     UNCHANGED_OF_FAIL_CTXIMPCONV o diminish c)
 
+let rec map_all f xs x =
+  match xs with
+  |[] -> []
+  |y::ys -> f y x :: map_all f ys x
+
 let rec REPEAT_UNCHANGED_CTXIMPCONV =
-  let rec map_all f xs x =
-    match xs with
-    |[] -> []
-    |y::ys -> f y x :: map_all f ys x
-  in
   fun (cs:imp_conv with_context list) ->
     With_context(
       ((fun v t ->

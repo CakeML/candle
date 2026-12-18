@@ -710,6 +710,9 @@ let NORM_LT_SQUARE_ALT = prove
 (* General linear decision procedure for normed spaces.                      *)
 (* ------------------------------------------------------------------------- *)
 
+let lincomb_cmul c t = if c =/ num 0 then undefined else mapf (( */ ) c) t;;
+let lincomb_add l r = combine (+/) (fun x -> x =/ num 0) l r;;
+
 let NORM_ARITH =
   let find_normedterms =
     let augment_norm b tm acc =
@@ -726,8 +729,6 @@ let NORM_ARITH =
       | _ -> augment_norm true tm acc in
     find_normedterms in
   let lincomb_neg t = mapf minus_num t in
-  let lincomb_cmul c t = if c =/ num 0 then undefined else mapf (( */ ) c) t in
-  let lincomb_add l r = combine (+/) (fun x -> x =/ num 0) l r in
   let lincomb_sub l r = lincomb_add l (lincomb_neg r) in
   let lincomb_eq l r = lincomb_sub l r = undefined in
   let rec vector_lincomb tm =

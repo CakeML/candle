@@ -42,8 +42,16 @@ module Intkey = struct
   let compare (i1:int) i2 = compare i1 i2
 end;;
 
-module Si_map = Map.Make(Sikey);;
-module I_map = Map.Make(Intkey);;
+module Si_map = struct
+  include Candle.Map_make
+  type 'a t = (Sikey.t, 'a) Candle.Map_make.map
+  let empty = Candle.Map_make.Map (Sikey.compare, None)
+end;;
+module I_map = struct
+  include Candle.Map_make
+  type 'a t = (Intkey.t, 'a) Candle.Map_make.map
+  let empty = Candle.Map_make.Map (Intkey.compare, None)
+end;;
 
 type 'a netnode_data = {
   vnet: 'a net option;
@@ -80,8 +88,12 @@ let enter =
       Lnet(length args),bod'::args
     else if mem op lconsts then Lcnet(fst(dest_var op),length args),args
     else Vnet,[] in
-  let canon_eq x y =
-    try compare x y = 0 with Invalid_argument _ -> false
+  (* Upstream: let canon_eq x y =
+                 try compare x y = 0 with Invalid_argument _ -> false
+     CakeML's compare finds functions equal instead of raising, so it would
+     merge distinct entries holding functions. Physical equality never
+     merges distinct entries, but keeps equal entries built separately. *)
+  let canon_eq x y = x == y
   and canon_lt x y =
     try compare x y < 0 with Invalid_argument _ -> false in
   let rec sinsert x l =
@@ -156,8 +168,12 @@ let lookup =
 (* ------------------------------------------------------------------------- *)
 
 let merge_nets =
-  let canon_eq x y =
-    try compare x y = 0 with Invalid_argument _ -> false
+  (* Upstream: let canon_eq x y =
+                 try compare x y = 0 with Invalid_argument _ -> false
+     CakeML's compare finds functions equal instead of raising, so it would
+     merge distinct entries holding functions. Physical equality never
+     merges distinct entries, but keeps equal entries built separately. *)
+  let canon_eq x y = x == y
   and canon_lt x y =
     try compare x y < 0 with Invalid_argument _ -> false in
   let rec set_merge l1 l2 =

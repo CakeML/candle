@@ -99,7 +99,7 @@ let bind opt f =
   | Some x -> f x
   | None   -> None
 
-let value opt ~default =
+let value opt default =
   match opt with
   | Some x -> x
   | None   -> default
@@ -1825,21 +1825,19 @@ sig
   val compare : t -> t -> int
 end
 
-module Make (Ord : Ordered) =
+module Make =
 struct
-  module Ma = Map.Make (Ord)
+  module Ma = Candle.Map_make
 
-  type +'a map = 'a Ma.t
-
-  let newMap () = Ma.empty;;
+  let newMap_with cmp () = Ma.Map (cmp, None);;
   let null = Ma.is_empty;;
-  let singleton (k, x) = Ma.singleton k x;;
+  let singleton_with cmp (k, x) = Ma.add k x (Ma.Map (cmp, None));;
   let size = Ma.cardinal;;
   let get m k = try Ma.find k m with Not_found -> failwith "Mmap.get: element not found";;
   let peek m k = try Some (Ma.find k m) with Not_found -> None;;
   let insert m (k, v) = Ma.add k v m;;
   let toList = Ma.bindings;;
-  let fromList l = List.fold_right (fun (v,tm) -> Ma.add v tm) l Ma.empty;;
+  let fromList_with cmp l = List.fold_right (fun (v,tm) -> Ma.add v tm) l (Ma.Map (cmp, None));;
   let foldl f b m = List.fold_left (fun s (v, tm) -> f (v, tm, s)) b (Ma.bindings m);;
   let foldr = foldl;;
   let filter f = Ma.filter (fun x y -> f (x, y));;
@@ -1852,7 +1850,7 @@ struct
       | (None, None) -> None
     in Ma.merge (fun k x y -> f' k (x, y)) m1 m2
   let delete m k = Ma.remove k m
-  let mapPartial f m = Ma.fold (fun k x acc -> match f (k, x) with Some y -> Ma.add k y acc | None -> acc) m Ma.empty;;
+  let mapPartial f (Ma.Map (cmp, _) as m) = Ma.fold (fun k x acc -> match f (k, x) with Some y -> Ma.add k y acc | None -> acc) m (Ma.Map (cmp, None));;
   let transform = Ma.map;;
   let exists f = Ma.exists (fun k m -> f (k,m));;
 end
@@ -1863,7 +1861,11 @@ module Intmap = struct
 
 module Ordered = struct type t = int let compare = compare end
 
-include Mmap.Make (Ordered);;
+include Mmap.Make;;
+type 'a map = (Ordered.t, 'a) Candle.Map_make.map;;
+let newMap () = newMap_with Ordered.compare ();;
+let singleton kv = singleton_with Ordered.compare kv;;
+let fromList l = fromList_with Ordered.compare l;;
 
 end
 
@@ -1871,7 +1873,11 @@ module Stringmap = struct
 
 module Ordered = struct type t = string let compare = compare end
 
-include Mmap.Make (Ordered);;
+include Mmap.Make;;
+type 'a map = (Ordered.t, 'a) Candle.Map_make.map;;
+let newMap () = newMap_with Ordered.compare ();;
+let singleton kv = singleton_with Ordered.compare kv;;
+let fromList l = fromList_with Ordered.compare l;;
 
 end
 
@@ -1883,33 +1889,32 @@ sig
   val compare : t -> t -> int
 end
 
-module Make (Ord : Ordered) =
+module Make =
 struct
-  module Se = Set.Make (Ord)
+  module Se = Candle.Set_make
 
-  type set = Se.t;;
   let compare = Se.compare;;
 
   let add s x = Se.add x s;;
   let foldr f a s = Se.fold (fun x acc -> f (x,acc)) s a;;
   let foldl = foldr;;
   let member = Se.mem;;
-  let empty = Se.empty;;
+  let empty_with = Se.empty_with;;
   let union = Se.union;;
   let difference = Se.diff;;
   let toList = Se.elements;;
-  let singleton = Se.singleton;;
+  let singleton_with cmp x = Se.add x (Se.empty_with cmp);;
   let null = Se.is_empty;;
   let size = Se.cardinal;;
   let pick = Se.choose;;
   let equal = Se.equal;;
   let exists = Se.exists;;
-  let fromList l = List.fold_right Se.add l Se.empty;;
+  let fromList_with cmp l = List.fold_right Se.add l (Se.empty_with cmp);;
   let delete s x = Se.remove x s;;
   let subset = Se.subset;;
   let intersect = Se.inter;;
-  let intersectList = function
-      [] -> Se.empty
+  let intersectList_with cmp = function
+      [] -> Se.empty_with cmp
     | (s::ss) -> List.fold_right Se.inter ss s
   let findl p s =
     let go x = function
@@ -1933,7 +1938,12 @@ module Intset = struct
 
 module Ordered = struct type t = int let compare = compare end
 
-include Mset.Make (Ordered);;
+include Mset.Make;;
+type set = Ordered.t Candle.Set_make.set;;
+let empty : set = empty_with Ordered.compare;;
+let singleton x = singleton_with Ordered.compare x;;
+let fromList l = fromList_with Ordered.compare l;;
+let intersectList l = intersectList_with Ordered.compare l;;
 
 end
 
@@ -2063,8 +2073,21 @@ let fromString s : name = s;;
 module Ordered =
 struct type t = name let compare = compare end
 
-module Map = Mmap.Make (Ordered);;
-module Set = Mset.Make (Ordered);;
+module Map = struct
+include Mmap.Make;;
+type 'a map = (Ordered.t, 'a) Candle.Map_make.map;;
+let newMap () = newMap_with Ordered.compare ();;
+let singleton kv = singleton_with Ordered.compare kv;;
+let fromList l = fromList_with Ordered.compare l;;
+end;;
+module Set = struct
+include Mset.Make;;
+type set = Ordered.t Candle.Set_make.set;;
+let empty : set = empty_with Ordered.compare;;
+let singleton x = singleton_with Ordered.compare x;;
+let fromList l = fromList_with Ordered.compare l;;
+let intersectList l = intersectList_with Ordered.compare l;;
+end;;
 
 end
 
@@ -2110,7 +2133,11 @@ module Ordered =
 struct type t = nameArity let compare = compare end
 
 module Map = struct
-  include Mmap.Make (Ordered)
+  include Mmap.Make
+  type 'a map = (Ordered.t, 'a) Candle.Map_make.map
+  let newMap () = newMap_with Ordered.compare ()
+  let singleton kv = singleton_with Ordered.compare kv
+  let fromList l = fromList_with Ordered.compare l
 
   let compose m1 m2 =
       let pk ((_,a),n) = peek m2 (n,a)
@@ -2120,9 +2147,14 @@ module Map = struct
 end
 
 module Set = struct
-  include Mset.Make (Ordered)
+  include Mset.Make
+  type set = Ordered.t Candle.Set_make.set
+  let empty : set = empty_with Ordered.compare
+  let singleton x = singleton_with Ordered.compare x
+  let fromList l = fromList_with Ordered.compare l
+  let intersectList l = intersectList_with Ordered.compare l
 
-  let allNullary = all nullary;
+  let allNullary : set -> bool = all nullary;
 end
 
 end
@@ -2146,7 +2178,7 @@ type function_t = functionName * int;;
 type const = functionName;;
 
 type term =
-    Var of Name.name
+    Tvar of Name.name
   | Fn of (Name.name * term list);;
 
 (* ------------------------------------------------------------------------- *)
@@ -2156,20 +2188,20 @@ type term =
 (* Variables *)
 
 let destVar = function
-    (Var v) -> v
+    (Tvar v) -> v
   | (Fn _) -> failwith "destVar";;
 
 let isVar = can destVar;;
 
 let equalVar v = function
-   (Var v') -> Name.equal v v'
+   (Tvar v') -> Name.equal v v'
   | _       -> false;;
 
 (* Functions *)
 
 let destFn = function
     (Fn f) -> f
-  | (Var _) -> failwith "destFn";;
+  | (Tvar _) -> failwith "destFn";;
 
 let isFn = can destFn;;
 
@@ -2184,7 +2216,7 @@ let fnFunction tm = (fnName tm, fnArity tm);;
 let functions tm =
   let rec letc fs = function
       [] -> fs
-    | (Var _ :: tms) -> letc fs tms
+    | (Tvar _ :: tms) -> letc fs tms
     | (Fn (n,l) :: tms) -> letc (Name_arity.Set.add fs (n, List.length l)) (l @ tms)
 
   in letc Name_arity.Set.empty [tm];;
@@ -2192,7 +2224,7 @@ let functions tm =
 let functionNames tm =
   let rec letc fs = function
       [] -> fs
-    | (Var _ :: tms) -> letc fs tms
+    | (Tvar _ :: tms) -> letc fs tms
     | (Fn (n,l) :: tms) -> letc (Name.Set.add fs n) (l @ tms)
   in letc Name.Set.empty [tm];;
 
@@ -2228,7 +2260,7 @@ let fN_SYMBOLS = 1;;
 let symbols tm =
   let rec sz n = function
       [] -> n
-    | (Var _ :: tms) -> sz (n + vAR_SYMBOLS) tms
+    | (Tvar _ :: tms) -> sz (n + vAR_SYMBOLS) tms
     | (Fn (letc,args) :: tms) -> sz (n + fN_SYMBOLS) (args @ tms)
   in sz 0 [tm];;
 
@@ -2243,11 +2275,11 @@ let compare tm1 tm2 =
         if tm1 == tm2 then cmp (tms1, tms2)
         else
           (match (tm1,tm2) with
-            (Var v1, Var v2) ->
+            (Tvar v1, Tvar v2) ->
               let c = Name.compare v1 v2 in
               if c <> 0 then c else cmp (tms1, tms2)
-          | (Var _, Fn _) -> -1
-          | (Fn _, Var _) -> 1
+          | (Tvar _, Fn _) -> -1
+          | (Fn _, Tvar _) -> 1
           | (Fn (f1,a1), Fn (f2,a2)) ->
               let c = Name.compare f1 f2 in
               if c <> 0 then c
@@ -2267,7 +2299,7 @@ type path = int list;;
 
 let rec subterm' = function
     (tm, []) -> tm
-  | (Var _, _ :: _) -> failwith "Term.subterm: Var"
+  | (Tvar _, _ :: _) -> failwith "Term.subterm: Var"
   | (Fn (_,tms), h :: t) ->
     if h >= List.length tms then failwith "Term.replace: Fn"
     else subterm' (List.nth tms h, t);;
@@ -2280,7 +2312,7 @@ let subterms tm =
         let f (n,arg) = (n :: path, arg)
         and acc = (List.rev path, tm) :: acc
         in match tm with
-          Var _ -> subtms (rest, acc)
+          Tvar _ -> subtms (rest, acc)
         | Fn (_,args) -> subtms ((List.map f (Mlist.enumerate args) @ rest), acc)
   in subtms ([([],tm)], []);;
 
@@ -2289,7 +2321,7 @@ let rec replace tm = function
     ([],res) -> if equal res tm then tm else res
   | (h :: t, res) ->
     match tm with
-      Var _ -> failwith "Term.replace: Var"
+      Tvar _ -> failwith "Term.replace: Var"
     | Fn (letc,tms) ->
       if h >= List.length tms then failwith "Term.replace: Fn"
       else
@@ -2307,7 +2339,7 @@ let find pred =
           if pred tm then Some (List.rev path)
           else
             match tm with
-              Var _ -> search rest
+              Tvar _ -> search rest
             | Fn (_,a) ->
               let subtms = List.map (fun (i,t) -> (i :: path, t)) (Mlist.enumerate a)
               in search (subtms @ rest)
@@ -2322,14 +2354,14 @@ let find pred =
 let freeIn v tm =
   let rec free v = function
       [] -> false
-    | (Var w :: tms) -> Name.equal v w || free v tms
+    | (Tvar w :: tms) -> Name.equal v w || free v tms
     | (Fn (_,args) :: tms) -> free v (args @ tms);
   in free v [tm];;
 
 let freeVarsList =
   let rec free vs = function
       [] -> vs
-    | (Var v :: tms) -> free (Name.Set.add vs v) tms
+    | (Tvar v :: tms) -> free (Name.Set.add vs v) tms
     | (Fn (_,args) :: tms) -> free vs (args @ tms);
   in free Name.Set.empty;;
 
@@ -2339,9 +2371,9 @@ let freeVars tm = freeVarsList [tm];;
 (* Fresh variables.                                                          *)
 (* ------------------------------------------------------------------------- *)
 
-let newVar () = Var (Name.newName ());;
+let newVar () = Tvar (Name.newName ());;
 
-let newVars n = List.map (fun x -> Var x) (Name.newNames n);;
+let newVars n = List.map (fun x -> Tvar x) (Name.newNames n);;
 
 let avoid av n = Name.Set.member n av;;
 let variantPrime av = Name.variantPrime (avoid av);;
@@ -2367,10 +2399,10 @@ let isFnHasType = can destFnHasType;;
 
 let isTypedVar tm =
     match tm with
-      Var _ -> true
+      Tvar _ -> true
     | Fn letc ->
       match Useful.total destFnHasType letc with
-        Some (Var _, _) -> true
+        Some (Tvar _, _) -> true
       | _ -> false;;
 
 let typedSymbols tm =
@@ -2378,7 +2410,7 @@ let typedSymbols tm =
       [] -> n
     | (tm :: tms) ->
       match tm with
-        Var _ -> sz (n + 1) tms
+        Tvar _ -> sz (n + 1) tms
       | Fn letc ->
         match Useful.total destFnHasType letc with
           Some (tm,_) -> sz n (tm :: tms)
@@ -2392,12 +2424,12 @@ let nonVarTypedSubterms tm =
       ([], acc) -> acc
     | ((path,tm) :: rest, acc) ->
       (match tm with
-        Var _ -> subtms (rest, acc)
+        Tvar _ -> subtms (rest, acc)
       | Fn letc ->
         (match Useful.total destFnHasType letc with
           Some (t,_) ->
           (match t with
-             Var _ -> subtms (rest, acc)
+             Tvar _ -> subtms (rest, acc)
            | Fn _ ->
              let acc = (List.rev path, tm) :: acc
              and rest = (0 :: path, t) :: rest
@@ -2433,7 +2465,7 @@ let isFnApp = can destFnApp;;
 
 let destApp tm =
     match tm with
-      Var _ -> failwith "Term.destApp"
+      Tvar _ -> failwith "Term.destApp"
     | Fn letc -> destFnApp letc;;
 
 let isApp = can destApp;;
@@ -2452,16 +2484,24 @@ let stripApp tm =
 (* ------------------------------------------------------------------------- *)
 
 let rec toString = function
-    Var v -> v
+    Tvar v -> v
   | Fn (n, []) -> n
   | Fn (n, l) -> n ^ "(" ^ String.concat ", " (List.map toString l) ^ ")";;
 
 module Ordered =
 struct type t = term let compare = compare end
 
-module Map = Map.Make (Ordered);;
+module Map = struct
+include Candle.Map_make;;
+type 'a t = (Ordered.t, 'a) Candle.Map_make.map;;
+let empty = Candle.Map_make.Map (Ordered.compare, None);;
+end;;
 
-module Set = Set.Make (Ordered);;
+module Set = struct
+include Candle.Set_make;;
+type t = Ordered.t Candle.Set_make.set;;
+let empty : t = Candle.Set_make.empty_with Ordered.compare;;
+end;;
 
 end
 
@@ -2518,7 +2558,7 @@ let normalize (Subst m as sub) =
 
 let subst sub =
   let rec tmSub = function
-        (Term.Var v as tm) ->
+        (Term.Tvar v as tm) ->
           (match peek sub v with
              Some tm' -> if tm == tm' then tm else tm'
            | None -> tm)
@@ -2581,9 +2621,9 @@ let union (Subst m1 as s1) (Subst m2 as s2) =
 
 let invert (Subst m) =
   let inv = function
-      (v, Term.Var w, s) ->
+      (v, Term.Tvar w, s) ->
       if Name.Map.inDomain w s then failwith "Substitute.invert: non-injective"
-      else Name.Map.insert s (w, Term.Var v)
+      else Name.Map.insert s (w, Term.Tvar v)
     | (_, Term.Fn _, _) -> failwith "Substitute.invert: non-variable"
   in Subst (Name.Map.foldl inv (Name.Map.newMap ()) m)
 ;;
@@ -2639,7 +2679,7 @@ let functions =
 let matchTerms sub tm1 tm2 =
   let rec matchList sub = function
       [] -> sub
-    | ((Term.Var v, tm) :: rest) ->
+    | ((Term.Tvar v, tm) :: rest) ->
         let sub =
             match peek sub v with
               None -> insert sub (v,tm)
@@ -2668,14 +2708,14 @@ let unify sub tm1 tm2 =
       else solve' sub (subst sub tm1, subst sub tm2, rest)
 
   and solve' sub = function
-      ((Term.Var v), tm, rest) ->
+      ((Term.Tvar v), tm, rest) ->
       if Term.equalVar v tm then solve sub rest
       else if Term.freeIn v tm then failwith "Substitute.unify: occurs check"
       else
         (match peek sub v with
            None -> solve (compose sub (singleton (v,tm))) rest
          | Some tm' -> solve' sub (tm', tm, rest))
-    | (tm1, ((Term.Var _) as tm2), rest) -> solve' sub (tm2, tm1, rest)
+    | (tm1, ((Term.Tvar _) as tm2), rest) -> solve' sub (tm2, tm1, rest)
     | (Term.Fn (f1,args1), Term.Fn (f2,args2), rest) ->
       if Name.equal f1 f2 && length args1 = length args2 then
         solve sub (zip args1 args2 @ rest)
@@ -2897,9 +2937,22 @@ let nonVarTypedSubterms (_,tms) =
 module Ordered =
 struct type t = atom let compare = compare end
 
-module Map = Mmap.Make (Ordered);;
+module Map = struct
+include Mmap.Make;;
+type 'a map = (Ordered.t, 'a) Candle.Map_make.map;;
+let newMap () = newMap_with Ordered.compare ();;
+let singleton kv = singleton_with Ordered.compare kv;;
+let fromList l = fromList_with Ordered.compare l;;
+end;;
 
-module Set = Mset.Make (Ordered);;
+module Set = struct
+include Mset.Make;;
+type set = Ordered.t Candle.Set_make.set;;
+let empty : set = empty_with Ordered.compare;;
+let singleton x = singleton_with Ordered.compare x;;
+let fromList l = fromList_with Ordered.compare l;;
+let intersectList l = intersectList_with Ordered.compare l;;
+end;;
 
 end
 
@@ -2915,8 +2968,8 @@ module Formula = struct
 (* ------------------------------------------------------------------------- *)
 
 type formula =
-    True
-  | False
+    Ftrue
+  | Ffalse
   | Atom of Atom.atom
   | Not of formula
   | And of formula * formula
@@ -2933,24 +2986,24 @@ type formula =
 (* Booleans *)
 
 let mkBoolean = function
-    true -> True
-  | false -> False;;
+    true -> Ftrue
+  | false -> Ffalse;;
 
 let destBoolean =
-    function True -> true
-  | False -> false
+    function Ftrue -> true
+  | Ffalse -> false
   | _ -> failwith "destBoolean";;
 
 let isBoolean = can destBoolean;;
 
 let isTrue fm =
     match fm with
-      True -> true
+      Ftrue -> true
     | _ -> false;;
 
 let isFalse fm =
     match fm with
-      False -> true
+      Ffalse -> true
     | _ -> false;;
 
 (* Functions *)
@@ -2958,8 +3011,8 @@ let isFalse fm =
 let functions fm =
   let rec funcs fs = function
       [] -> fs
-    | (True :: fms) -> funcs fs fms
-    | (False :: fms) -> funcs fs fms
+    | (Ftrue :: fms) -> funcs fs fms
+    | (Ffalse :: fms) -> funcs fs fms
     | (Atom atm :: fms) -> funcs (Name_arity.Set.union (Atom.functions atm) fs) fms
     | (Not p :: fms) -> funcs fs (p :: fms)
     | (And (p,q) :: fms) -> funcs fs (p :: q :: fms)
@@ -2974,8 +3027,8 @@ let functions fm =
 let functionNames fm =
   let rec funcs fs = function
       [] -> fs
-    | (True :: fms) -> funcs fs fms
-    | (False :: fms) -> funcs fs fms
+    | (Ftrue :: fms) -> funcs fs fms
+    | (Ffalse :: fms) -> funcs fs fms
     | (Atom atm :: fms) -> funcs (Name.Set.union (Atom.functionNames atm) fs) fms
     | (Not p :: fms) -> funcs fs (p :: fms)
     | (And (p,q) :: fms) -> funcs fs (p :: q :: fms)
@@ -2991,8 +3044,8 @@ let functionNames fm =
 let relations fm =
   let rec rels fs = function
       [] -> fs
-    | (True :: fms) -> rels fs fms
-    | (False :: fms) -> rels fs fms
+    | (Ftrue :: fms) -> rels fs fms
+    | (Ffalse :: fms) -> rels fs fms
     | (Atom atm :: fms) ->
       rels (Name_arity.Set.add fs (Atom.relation atm)) fms
     | (Not p :: fms) -> rels fs (p :: fms)
@@ -3008,8 +3061,8 @@ let relations fm =
 let relationNames fm =
   let rec rels fs = function
       [] -> fs
-    | (True :: fms) -> rels fs fms
-    | (False :: fms) -> rels fs fms
+    | (Ftrue :: fms) -> rels fs fms
+    | (Ffalse :: fms) -> rels fs fms
     | (Atom atm :: fms) -> rels (Name.Set.add fs (Atom.name atm)) fms
     | (Not p :: fms) -> rels fs (p :: fms)
     | (And (p,q) :: fms) -> rels fs (p :: q :: fms)
@@ -3048,7 +3101,7 @@ let stripNeg =
 
 let listMkConj fms =
     match List.rev fms with
-      [] -> True
+      [] -> Ftrue
     | fm :: fms -> Mlist.foldl (fun (x, y) -> And (x, y)) fm fms;;
 
 let stripConj =
@@ -3056,14 +3109,14 @@ let stripConj =
       (And (p,q)) -> strip (p :: cs) q
     | fm -> List.rev (fm :: cs)
   in function
-      True -> []
+      Ftrue -> []
     | fm -> strip [] fm;;
 
 let flattenConj =
       let rec flat acc = function
           [] -> acc
         | (And (p,q) :: fms) -> flat acc (q :: p :: fms)
-        | (True :: fms) -> flat acc fms
+        | (Ftrue :: fms) -> flat acc fms
         | (fm :: fms) -> flat (fm :: acc) fms
     in
       fun fm -> flat [] [fm]
@@ -3073,7 +3126,7 @@ let flattenConj =
 
 let listMkDisj fms =
     match List.rev fms with
-      [] -> False
+      [] -> Ffalse
     | fm :: fms -> Mlist.foldl (fun (x,y) -> Or (x,y)) fm fms;;
 
 let stripDisj =
@@ -3081,14 +3134,14 @@ let stripDisj =
       (Or (p,q)) -> strip (p :: cs) q
     | fm -> List.rev (fm :: cs)
   in function
-      False -> []
+      Ffalse -> []
     | fm -> strip [] fm;;
 
 let flattenDisj =
       let rec flat acc = function
           [] -> acc
         | (Or (p,q) :: fms) -> flat acc (q :: p :: fms)
-        | (False :: fms) -> flat acc fms
+        | (Ffalse :: fms) -> flat acc fms
         | (fm :: fms) -> flat (fm :: acc) fms
     in
       fun fm -> flat [] [fm]
@@ -3098,7 +3151,7 @@ let flattenDisj =
 
 let listMkEquiv fms =
     match List.rev fms with
-      [] -> True
+      [] -> Ftrue
     | fm :: fms -> Mlist.foldl (fun (x,y) -> Iff (x,y)) fm fms;;
 
 let stripEquiv =
@@ -3106,14 +3159,14 @@ let stripEquiv =
       (Iff (p,q)) -> strip (p :: cs) q
     | fm -> List.rev (fm :: cs)
   in function
-      True -> []
+      Ftrue -> []
     | fm -> strip [] fm;;
 
 let flattenEquiv =
       let rec flat acc = function
           [] -> acc
         | (Iff (p,q) :: fms) -> flat acc (q :: p :: fms)
-        | (True :: fms) -> flat acc fms
+        | (Ftrue :: fms) -> flat acc fms
         | (fm :: fms) -> flat (fm :: acc) fms
     in
       fun fm -> flat [] [fm]
@@ -3168,8 +3221,8 @@ let stripExists =
 let symbols fm =
   let rec sz n = function
       [] -> n
-    | (True :: fms) -> sz (n + 1) fms
-    | (False :: fms) -> sz (n + 1) fms
+    | (Ftrue :: fms) -> sz (n + 1) fms
+    | (Ffalse :: fms) -> sz (n + 1) fms
     | (Atom atm :: fms) -> sz (n + Atom.symbols atm) fms
     | (Not p :: fms) -> sz (n + 1) (p :: fms)
     | (And (p,q) :: fms) -> sz (n + 1) (p :: q :: fms)
@@ -3192,12 +3245,12 @@ let compare fm1 fm2 =
       if f1 == f2 then cmp fs
       else
         match f1_f2 with
-          (True,True) -> cmp fs
-        | (True,_) -> -1
-        | (_,True) -> 1
-        | (False,False) -> cmp fs
-        | (False,_) -> -1
-        | (_,False) -> 1
+          (Ftrue,Ftrue) -> cmp fs
+        | (Ftrue,_) -> -1
+        | (_,Ftrue) -> 1
+        | (Ffalse,Ffalse) -> cmp fs
+        | (Ffalse,_) -> -1
+        | (_,Ffalse) -> 1
         | (Atom atm1, Atom atm2) ->
             let c = Atom.compare atm1 atm2 in
             if c <> 0 then c else cmp fs
@@ -3238,8 +3291,8 @@ let equal fm1 fm2 = compare fm1 fm2 = 0;;
 let freeIn v =
       let rec f = function
           [] -> false
-        | (True :: fms) -> f fms
-        | (False :: fms) -> f fms
+        | (Ftrue :: fms) -> f fms
+        | (Ffalse :: fms) -> f fms
         | (Atom atm :: fms) -> Atom.freeIn v atm || f fms
         | (Not p :: fms) -> f (p :: fms)
         | (And (p,q) :: fms) -> f (p :: q :: fms)
@@ -3257,8 +3310,8 @@ let freeIn v =
 let add (fm,vs) =
   let rec fv vs = function
       [] -> vs
-    | ((_,True) :: fms) -> fv vs fms
-    | ((_,False) :: fms) -> fv vs fms
+    | ((_,Ftrue) :: fms) -> fv vs fms
+    | ((_,Ffalse) :: fms) -> fv vs fms
     | ((bv, Atom atm) :: fms) ->
       fv (Name.Set.union vs (Name.Set.difference (Atom.freeVars atm) bv)) fms
     | ((bv, Not p) :: fms) -> fv vs ((bv,p) :: fms)
@@ -3286,8 +3339,8 @@ let generalize fm = listMkForall (Name.Set.toList (freeVars fm), fm);;
   let rec substCheck sub fm = if Substitute.null sub then fm else substFm sub fm
 
   and substFm sub fm = match fm with
-        True -> fm
-      | False -> fm
+        Ftrue -> fm
+      | Ffalse -> fm
       | Atom (p,tms) ->
           let tms' = List.map (Substitute.subst sub) tms
         in
@@ -3327,7 +3380,7 @@ let generalize fm = listMkForall (Name.Set.toList (freeVars fm), fm);;
 
         in let sub =
             if Name.equal v v' then Substitute.remove sub (Name.Set.singleton v)
-            else Substitute.insert sub (v, Term.Var v')
+            else Substitute.insert sub (v, Term.Tvar v')
 
         in let p' = substCheck sub p
       in
@@ -3380,8 +3433,8 @@ and universalName = Name.fromString "!"
 and existentialName = Name.fromString "?";;
 
   let rec demote = function
-      True -> Term.Fn (truthName,[])
-    | False -> Term.Fn (falsityName,[])
+      Ftrue -> Term.Fn (truthName,[])
+    | Ffalse -> Term.Fn (falsityName,[])
     | (Atom (p,tms)) -> Term.Fn (p,tms)
     | (Not p) ->
       let
@@ -3392,9 +3445,9 @@ and existentialName = Name.fromString "?";;
     | (Or (p,q)) -> Term.Fn (disjunctionName, [demote p; demote q])
     | (Imp (p,q)) -> Term.Fn (implicationName, [demote p; demote q])
     | (Iff (p,q)) -> Term.Fn (equivalenceName, [demote p; demote q])
-    | (Forall (v,b)) -> Term.Fn (universalName, [Term.Var v; demote b])
+    | (Forall (v,b)) -> Term.Fn (universalName, [Term.Tvar v; demote b])
     | (Exists (v,b)) ->
-      Term.Fn (existentialName, [Term.Var v; demote b]);;
+      Term.Fn (existentialName, [Term.Tvar v; demote b]);;
 
   let toString fm = Term.toString (demote fm);;
 
@@ -3411,7 +3464,7 @@ and existentialName = Name.fromString "?";;
   let rec split asms pol fm =
       match (pol,fm) with
         (* Positive splittables *)
-        (true,True) -> []
+        (true,Ftrue) -> []
       | (true, Not f) -> split asms false f
       | (true, And (f1,f2)) -> split asms true f1 @ split (f1 :: asms) true f2
       | (true, Or (f1,f2)) -> split (Not f1 :: asms) true f2
@@ -3420,7 +3473,7 @@ and existentialName = Name.fromString "?";;
         split (f1 :: asms) true f2 @ split (f2 :: asms) true f1
       | (true, Forall (v,f)) -> List.map (add_var_asms asms v) (split [] true f)
         (* Negative splittables *)
-      | (false,False) -> []
+      | (false,Ffalse) -> []
       | (false, Not f) -> split asms true f
       | (false, And (f1,f2)) -> split (f1 :: asms) false f2
       | (false, Or (f1,f2)) ->
@@ -3448,9 +3501,22 @@ let splitGoal = fun fm =>
 module Ordered =
 struct type t = formula let compare = compare end
 
-module Map = Mmap.Make (Ordered);;
+module Map = struct
+include Mmap.Make;;
+type 'a map = (Ordered.t, 'a) Candle.Map_make.map;;
+let newMap () = newMap_with Ordered.compare ();;
+let singleton kv = singleton_with Ordered.compare kv;;
+let fromList l = fromList_with Ordered.compare l;;
+end;;
 
-module Set = Mset.Make (Ordered);;
+module Set = struct
+include Mset.Make;;
+type set = Ordered.t Candle.Set_make.set;;
+let empty : set = empty_with Ordered.compare;;
+let singleton x = singleton_with Ordered.compare x;;
+let fromList l = fromList_with Ordered.compare l;;
+let intersectList l = intersectList_with Ordered.compare l;;
+end;;
 
 end
 
@@ -3641,11 +3707,22 @@ let toString literal = Formula.toString (toFormula literal);;
 module Ordered =
 struct type t = literal let compare = compare end
 
-module Map = Mmap.Make (Ordered);;
+module Map = struct
+include Mmap.Make;;
+type 'a map = (Ordered.t, 'a) Candle.Map_make.map;;
+let newMap () = newMap_with Ordered.compare ();;
+let singleton kv = singleton_with Ordered.compare kv;;
+let fromList l = fromList_with Ordered.compare l;;
+end;;
 
 module Set =
 struct
-  include Mset.Make (Ordered);;
+  include Mset.Make;;
+type set = Ordered.t Candle.Set_make.set;;
+let empty : set = empty_with Ordered.compare;;
+let singleton x = singleton_with Ordered.compare x;;
+let fromList l = fromList_with Ordered.compare l;;
+let intersectList l = intersectList_with Ordered.compare l;;
 
   let negateMember lit set = member (negate lit) set;;
 
@@ -3719,9 +3796,22 @@ end
 module Set_ordered =
 struct type t = Set.set let compare = Set.compare end
 
-module Set_map = Mmap.Make (Set_ordered);;
+module Set_map = struct
+include Mmap.Make;;
+type 'a map = (Set_ordered.t, 'a) Candle.Map_make.map;;
+let newMap () = newMap_with Set_ordered.compare ();;
+let singleton kv = singleton_with Set_ordered.compare kv;;
+let fromList l = fromList_with Set_ordered.compare l;;
+end;;
 
-module Set_set = Mset.Make (Set_ordered);;
+module Set_set = struct
+include Mset.Make;;
+type set = Set_ordered.t Candle.Set_make.set;;
+let empty : set = empty_with Set_ordered.compare;;
+let singleton x = singleton_with Set_ordered.compare x;;
+let fromList l = fromList_with Set_ordered.compare l;;
+let intersectList l = intersectList_with Set_ordered.compare l;;
+end;;
 
 end
 
@@ -4253,19 +4343,19 @@ module Rule = struct
 (* ------------------------------------------------------------------------- *)
 
 let xVarName = Name.fromString "x";;
-let xVar = Term.Var xVarName;;
+let xVar = Term.Tvar xVarName;;
 
 let yVarName = Name.fromString "y";;
-let yVar = Term.Var yVarName;;
+let yVar = Term.Tvar yVarName;;
 
 let zVarName = Name.fromString "z";;
-let zVar = Term.Var zVarName;;
+let zVar = Term.Tvar zVarName;;
 
 let xIVarName i = Name.fromString ("x" ^ string_of_int i);;
-let xIVar i = Term.Var (xIVarName i);;
+let xIVar i = Term.Tvar (xIVarName i);;
 
 let yIVarName i = Name.fromString ("y" ^ string_of_int i);;
-let yIVar i = Term.Var (yIVarName i);;
+let yIVar i = Term.Tvar (yIVarName i);;
 
 (* ------------------------------------------------------------------------- *)
 (*                                                                           *)
@@ -4479,7 +4569,7 @@ let pathConv conv path tm =
 let subtermConv conv i = pathConv conv [i];;
 
 let subtermsConv conv = function
-    (Term.Var _ as tm) -> allConv tm
+    (Term.Tvar _ as tm) -> allConv tm
   | (Term.Fn (_,a) as tm) ->
     everyConv (List.map (subtermConv conv) (Useful.interval 0 (length a))) tm;;
 
@@ -5868,11 +5958,11 @@ let default = {sizep = defaultSize; fixed = defaultFixed};;
 
 let destTerm tm =
     match tm with
-      Term.Var _ -> tm
+      Term.Tvar _ -> tm
     | Term.Fn f_tms ->
       match Term.stripApp tm with
         (_,[]) -> tm
-      | (Term.Var _ as v, tms) -> Term.Fn (Term.appName, v :: tms)
+      | (Term.Tvar _ as v, tms) -> Term.Fn (Term.appName, v :: tms)
       | (Term.Fn (f,tms), tms') -> Term.Fn (f, tms @ tms');;
 
 (* ------------------------------------------------------------------------- *)
@@ -5900,7 +5990,7 @@ let interpretRelation vM n_elts =
 let interpretTerm vM vV =
       let rec interpret tm =
           match destTerm tm with
-            Term.Var v -> getValuation vV v
+            Term.Tvar v -> getValuation vV v
           | Term.Fn (f,tms) -> interpretFunction vM (f, List.map interpret tms)
     in
       interpret
@@ -5914,8 +6004,8 @@ let interpretFormula vM =
 
       in let rec interpret vV fm =
           match fm with
-            Formula.True -> true
-          | Formula.False -> false
+            Formula.Ftrue -> true
+          | Formula.Ffalse -> false
           | Formula.Atom atm -> interpretAtom vM vV atm
           | Formula.Not p -> not (interpret vV p)
           | Formula.Or (p,q) -> interpret vV p || interpret vV q
@@ -6014,7 +6104,7 @@ type modelTerm =
 let modelTerm vM vV =
       let rec modelTm tm =
           match destTerm tm with
-            Term.Var v -> (Model_var, getValuation vV v)
+            Term.Tvar v -> (Model_var, getValuation vV v)
           | Term.Fn (f,tms) ->
               let (tms,xs) = unzip (List.map modelTm tms)
             in
@@ -6131,14 +6221,14 @@ module Term_net = struct
 (* ------------------------------------------------------------------------- *)
 
 let anonymousName = Name.fromString "_";;
-let anonymousVar = Term.Var anonymousName;;
+let anonymousVar = Term.Tvar anonymousName;;
 
 (* ------------------------------------------------------------------------- *)
 (* Quotient terms.                                                           *)
 (* ------------------------------------------------------------------------- *)
 
 type qterm =
-    Var
+    Tvar
   | Fn of Name_arity.nameArity * qterm list;;
 
   let rec cmp = function
@@ -6147,9 +6237,9 @@ type qterm =
       if q1 == q2 then cmp qs
       else
         match q1_q2 with
-          (Var,Var) -> 0
-        | (Var, Fn _) -> -1
-        | (Fn _, Var) -> 1
+          (Tvar,Tvar) -> 0
+        | (Tvar, Fn _) -> -1
+        | (Fn _, Tvar) -> 1
         | (Fn (f1, f1'), Fn (f2, f2')) -> fnCmp (f1,f1') (f2,f2') qs
 
   and fnCmp (n1,q1) (n2,q2) qs =
@@ -6166,13 +6256,13 @@ let equalQterm q1 q2 = compareQterm q1 q2 = 0;;
 let equalFnQterm f1 f2 = compareFnQterm f1 f2 = 0;;
 
 let rec termToQterm = function
-    (Term.Var _) -> Var
+    (Term.Tvar _) -> Tvar
   | (Term.Fn (f,l)) -> Fn ((f, length l), List.map termToQterm l);;
 
   let rec qm = function
       [] -> true
-    | ((Var,_) :: rest) -> qm rest
-    | ((Fn _, Var) :: _) -> false
+    | ((Tvar,_) :: rest) -> qm rest
+    | ((Fn _, Tvar) :: _) -> false
     | ((Fn (f,a), Fn (g,b)) :: rest) ->
       Name_arity.equal f g && qm (zip a b @ rest);;
 
@@ -6180,8 +6270,8 @@ let rec termToQterm = function
 
   let rec qm = function
       [] -> true
-    | ((Var,_) :: rest) -> qm rest
-    | ((Fn _, Term.Var _) :: _) -> false
+    | ((Tvar,_) :: rest) -> qm rest
+    | ((Fn _, Term.Tvar _) :: _) -> false
     | ((Fn ((f,n),a), Term.Fn (g,b)) :: rest) ->
       Name.equal f g && n = length b && qm (zip a b @ rest);;
 
@@ -6189,11 +6279,11 @@ let rec termToQterm = function
 
   let rec qn qsub = function
       [] -> Some qsub
-    | ((Term.Var v, qtm) :: rest) ->
+    | ((Term.Tvar v, qtm) :: rest) ->
       (match Name.Map.peek qsub v with
          None -> qn (Name.Map.insert qsub (v,qtm)) rest
        | Some qtm' -> if equalQterm qtm qtm' then qn qsub rest else None)
-    | ((Term.Fn _, Var) :: _) -> None
+    | ((Term.Fn _, Tvar) :: _) -> None
     | ((Term.Fn (f,a), Fn ((g,n),b)) :: rest) ->
       if Name.equal f g && length a = n then qn qsub (zip a b @ rest)
       else None;;
@@ -6201,8 +6291,8 @@ let rec termToQterm = function
   let matchTermQterm qsub tm qtm = qn qsub [(tm,qtm)];;
 
   let rec qv s t = match (s,t) with
-      (Var, x) -> x
-    | (x, Var) -> x
+      (Tvar, x) -> x
+    | (x, Tvar) -> x
     | (Fn (f,a), Fn (g,b)) ->
         let _ = Name_arity.equal f g || failwith "Term_net.qv"
       in
@@ -6211,8 +6301,8 @@ let rec termToQterm = function
 
   let rec qu qsub = function
       [] -> qsub
-    | ((Var, _) :: rest) -> qu qsub rest
-    | ((qtm, Term.Var v) :: rest) ->
+    | ((Tvar, _) :: rest) -> qu qsub rest
+    | ((qtm, Term.Tvar v) :: rest) ->
         let qtm =
             match Name.Map.peek qsub v with None -> qtm | Some qtm' -> qv qtm qtm'
       in
@@ -6226,7 +6316,7 @@ let rec termToQterm = function
   let unifyQtermTerm qsub qtm tm = Useful.total (qu qsub) [(qtm,tm)];;
 
   let rec qtermToTerm = function
-      Var -> anonymousVar
+      Tvar -> anonymousVar
     | (Fn ((f,_),l)) -> Term.Fn (f, List.map qtermToTerm l);;
 
 
@@ -6280,7 +6370,7 @@ let singles qtms a = Mlist.foldr (fun (x, y) -> Single (x, y)) a qtms;;
     | (a, (qtm :: qtms as input1), Single (qtm',n)) ->
       if equalQterm qtm qtm' then Single (qtm, add a qtms n)
       else add a input1 (add n [qtm'] (Multiple (None, Name_arity.Map.newMap ())))
-    | (a, Var :: qtms, Multiple (vs,fs)) ->
+    | (a, Tvar :: qtms, Multiple (vs,fs)) ->
       Multiple (Some (oadd a qtms vs), fs)
     | (a, Fn (f,l) :: qtms, Multiple (vs,fs)) ->
         let n = Name_arity.Map.peek fs f
@@ -6367,7 +6457,7 @@ let toString net = "Term_net[" ^ string_of_int (size net) ^ "]";;
         in let rest =
             match v with
               None -> rest
-            | Some net -> (n, stackAddQterm Var stack, net) :: rest
+            | Some net -> (n, stackAddQterm Tvar stack, net) :: rest
 
         in let getFns ((_,k) as f, net, x) =
             (k + n, stackAddFn f stack, net) :: x
@@ -6383,7 +6473,7 @@ let foldEqualTerms pat inc acc =
           ([],net) -> inc (pat,net,acc)
         | (pat :: pats, Single (qtm,net)) ->
           if equalQterm pat qtm then fold (pats,net) else acc
-        | (Var :: pats, Multiple (v,_)) ->
+        | (Tvar :: pats, Multiple (v,_)) ->
           (match v with None -> acc | Some net -> fold (pats,net))
         | (Fn (f,a) :: pats, Multiple (_,fns)) ->
           (match Name_arity.Map.peek fns f with
@@ -6399,7 +6489,7 @@ let foldEqualTerms pat inc acc =
       [] -> acc
     | (([],stack,net) :: rest) ->
       fold inc (inc (stackValue stack, net, acc)) rest
-    | ((Var :: pats, stack, net) :: rest) ->
+    | ((Tvar :: pats, stack, net) :: rest) ->
         let harvest (qtm,n,l) = (pats, stackAddQterm qtm stack, n) :: l
       in
         fold inc acc (foldTerms harvest rest net)
@@ -6449,7 +6539,7 @@ let foldEqualTerms pat inc acc =
 
         in let rest =
             match tm with
-              Term.Var _ -> rest
+              Term.Tvar _ -> rest
             | Term.Fn (f,l) ->
               match Name_arity.Map.peek fs (f, length l) with
                 None -> rest
@@ -6477,7 +6567,7 @@ let foldEqualTerms pat inc acc =
       (match matchTermQterm qsub tm qtm with
          None -> mat acc rest
        | Some qsub -> mat acc ((qsub,net,tms) :: rest))
-    | ((qsub, (Multiple _ as net), Term.Var v :: tms) :: rest) ->
+    | ((qsub, (Multiple _ as net), Term.Tvar v :: tms) :: rest) ->
       (match Name.Map.peek qsub v with
          None -> mat acc (foldTerms (unseenInc qsub v tms) rest net)
        | Some qtm -> mat acc (foldEqualTerms qtm (seenInc qsub tms) rest net))
@@ -6507,7 +6597,7 @@ let foldEqualTerms pat inc acc =
       (match unifyQtermTerm qsub qtm tm with
          None -> mat acc rest
        | Some qsub -> mat acc ((qsub,net,tms) :: rest))
-    | ((qsub, (Multiple _ as net), Term.Var v :: tms) :: rest) ->
+    | ((qsub, (Multiple _ as net), Term.Tvar v :: tms) :: rest) ->
       (match Name.Map.peek qsub v with
          None -> mat acc (foldTerms (inc qsub v tms) rest net)
        | Some qtm -> mat acc (foldUnifiableTerms qtm (inc qsub v tms) rest net))
@@ -6544,7 +6634,7 @@ module Atom_net = struct
 let atomToTerm atom = Term.Fn atom;;
 
 let termToAtom = function
-    (Term.Var _) -> raise (Useful.Bug "Atom_net.termToAtom")
+    (Term.Tvar _) -> raise (Useful.Bug "Atom_net.termToAtom")
   | (Term.Fn atom) -> atom;;
 
 (* ------------------------------------------------------------------------- *)
@@ -6779,13 +6869,15 @@ let insert ({empty=empty;unitn=unitn;nonunit=nonunit}) (cl',a) =
 
 let filter pred ({empty=empty;unitn=unitn;nonunit=nonunit}) =
       let pred3 (_,_,x) = pred x
+      in let pred3_unit (_,_,x) = pred x
+      in let pred3_nonunit (_,_,x) = pred x
       in let empty = List.filter pred3 empty
 
-      in let unitn = Literal_net.filter pred3 unitn
+      in let unitn = Literal_net.filter pred3_unit unitn
 
       in let nonunit =
             let {nextId=nextId;clauses=clauses;fstLits=fstLits;sndLits=sndLits} = nonunit
-            in let clauses' = Intmap.filter (fun x -> pred3 (snd x)) clauses
+            in let clauses' = Intmap.filter (fun x -> pred3_nonunit (snd x)) clauses
           in
             if Intmap.size clauses = Intmap.size clauses' then nonunit
             else
@@ -7031,8 +7123,8 @@ let weightSubtract w1 w2 = weightAdd w1 (weightNeg w2);;
 let weightTerm weight =
       let rec wt m c = function
           [] -> Weight (m,c)
-        | (Term.Var v :: tms) ->
-            let n = Option.value (Name.Map.peek m v) ~default:0
+        | (Term.Tvar v :: tms) ->
+            let n = Option.value (Name.Map.peek m v) 0
           in
             wt (Name.Map.insert m (v, n + 1)) (c + 1) tms
         | (Term.Fn (f,a) :: tms) ->
@@ -7292,7 +7384,7 @@ let termReducible order known id =
 
       in let rec termRed tm = Intmap.exists (knownRed tm) known || subtermRed tm
       and subtermRed = function
-          (Term.Var _) -> false
+          (Term.Tvar _) -> false
         | (Term.Fn (_,tms)) -> List.exists termRed tms
     in
       termRed
@@ -8898,12 +8990,14 @@ let deduce active cl =
 
           in let cP1 (x,_) = clausePred x
           in let cP1_4 (x,_,_,_) = clausePred x
+          in let cP1_all (x,_) = clausePred x
+          in let cP1_4_sub (x,_,_,_) = clausePred x
           in let clauses = Intmap.filter (fun x -> idPred (fst x)) clauses
           and subsume = Subsume.filter clausePred subsume
           and literals = Literal_net.filter cP1 literals
           and equations = Term_net.filter cP1_4 equations
-          and subterms = Term_net.filter cP1_4 subterms
-          and allSubterms = Term_net.filter cP1 allSubterms
+          and subterms = Term_net.filter cP1_4_sub subterms
+          and allSubterms = Term_net.filter cP1_all allSubterms
         in
           Active
             {parameters = parameters;
@@ -9564,7 +9658,7 @@ let preterm_of_const = preterm_of_term o hol_of_const o int_of_string
 let prefix s = "__" ^ s
 
 let rec preterm_of_fol_term = function
-    Term.Var x -> Varp (prefix x, dpty)
+    Term.Tvar x -> Varp (prefix x, dpty)
   | Term.Fn (f, args) ->
       let pf = preterm_of_const f in
       let pargs = List.map preterm_of_fol_term args in
@@ -9652,11 +9746,11 @@ let rec unify_fo_ho_term vars fat tm m =
   if !verb then Format.printf "unify_fo_ho_term: fat = %s, tm = %s\n%!"
     (Term.toString fat) (string_of_term tm);
   match fat with
-    Term.Var v when List.mem_assoc v m ->
+    Term.Tvar v when List.mem_assoc v m ->
       if !verb then Format.printf "var_assoc\n%!";
       let tm' = List.assoc v m in
       if tm = tm' then m else raise Unify
-  | Term.Var v ->
+  | Term.Tvar v ->
       if !verb then Format.printf "var\n%!";
       if is_var tm && not (List.mem tm vars) then (v, tm) :: m
       else (if !verb then Format.printf "Unify!\n%!"; raise Unify)
@@ -9812,7 +9906,7 @@ let rec hol_of_thm axioms fth =
 
       let fsubl = Substitute.toList fsub in
       if !metisverb then Format.printf "before substitution lifting\n%!";
-      let hsub = map (fun (v, t) -> t, Term.Var v) fsubl |>
+      let hsub = map (fun (v, t) -> t, Term.Tvar v) fsubl |>
         Metis_mapping.hol_of_substitution env in
       if !metisverb then Format.printf "subst: %s\n%!" (string_of_tminst hsub);
       let tyinst = itlist (fun (t, v) m ->
@@ -9907,7 +10001,7 @@ let metis_name = string_of_int
 
 let rec metis_of_term env consts tm =
   if is_var tm && not (List.mem tm consts) then
-    (Term.Var(metis_name (Meson.fol_of_var tm)))
+    (Term.Tvar(metis_name (Meson.fol_of_var tm)))
   else (
     let f,args = strip_comb tm in
     if List.mem f env then failwith "metis_of_term: higher order" else

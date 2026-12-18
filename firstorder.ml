@@ -137,7 +137,7 @@ module Mapping = struct
 
   let reset_vars,fol_of_var,hol_of_var =
     let vstore = ref []
-    and gstore = ref []
+    and gstore = ref ([]:(term * int) list)
     and vcounter = ref 0 in
     let inc_vcounter() =
       let n = !vcounter in

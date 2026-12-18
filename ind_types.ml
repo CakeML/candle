@@ -1019,9 +1019,9 @@ inductive_type_store :=
 (* preferable to have a conversion, but this seems OK up 100 constructors.   *)
 (* ------------------------------------------------------------------------- *)
 
-let basic_rectype_net = ref empty_net;;
+let basic_rectype_net = ref (empty_net: (int * conv) net);;
 let distinctness_store = ref ["bool",TAUT `(T <=> F) <=> F`];;
-let injectivity_store = ref [];;
+let injectivity_store = ref ([]: (string * thm) list);;
 
 let extend_rectype_net (tyname,(_,_,rth)) =
   let ths1 = try [prove_constructors_distinct rth] with Failure _ -> []

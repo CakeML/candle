@@ -21,6 +21,11 @@ type history =
  | Mmul of (num * (int list)) * history
  | Add of history * history;;
 
+let rec assoceq a l =
+  match l with
+   [] -> failwith "assoceq"
+  | (x,y)::t -> if x==a then y else assoceq a t;;
+
 (* ------------------------------------------------------------------------- *)
 (* Overall function; everything else is local.                               *)
 (* ------------------------------------------------------------------------- *)
@@ -480,10 +485,6 @@ let RING_AND_IDEAL_CONV =
          CONV_RULE (BINOP_CONV RING_NORMALIZE_CONV)
                    (AP_TERM (mk_comb(ring_mul_tm,holify_polynomial vars [m]))
                             th) in
-      let rec assoceq a l =
-        match l with
-         [] -> failwith "assoceq"
-        | (x,y)::t -> if x==a then y else assoceq a t in
       let run_proof =
         if is_iff(snd(strip_forall(concl RABINOWITSCH_THM))) then
          (Format.print_string("Generating HOL version of proof");

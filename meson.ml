@@ -33,6 +33,11 @@ let meson_chatty = ref false;;  (* Old-style verbose MESON output            *)
 
 exception Cut;;
 
+let pp_exn e =
+  match e with
+  | Cut -> Pretty_printer.token "Cut"
+  | _ -> pp_exn e;;
+
 (* ------------------------------------------------------------------------- *)
 (* Shadow syntax for FOL terms in NNF. Functions and predicates have         *)
 (* numeric codes, and negation is done by negating the predicate code.       *)
@@ -504,10 +509,10 @@ module Meson = struct
   (* Optimize set of clauses; changing literal order complicates HOL stuff.  *)
   (* ----------------------------------------------------------------------- *)
 
-  let optimize_rules =
+  let optimize_rules xs =
     let optimize_clause_order cls =
       sort (fun ((l1,_),_) ((l2,_),_) -> length l1 <= length l2) cls in
-    map (fun (a,b) -> a,optimize_clause_order b)
+    map (fun (a,b) -> a,optimize_clause_order b) xs
 
   (* ----------------------------------------------------------------------- *)
   (* Create a HOL contrapositive on demand, with a cache.                    *)

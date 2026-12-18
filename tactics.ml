@@ -763,7 +763,7 @@ let ANTS_TAC =
 
 (* A parameter to prettyprinter's max boxes for printing hypotheses.         *)
 (* Set to None if the formatter's default max boxes value is to be used.     *)
-let print_goal_hyp_max_boxes = ref None;;
+let print_goal_hyp_max_boxes = ref (None:int option);;
 
 let (pp_print_goal:Format.formatter->goal->unit),
     (pp_print_colored_goal:Format.formatter->goal->unit) =

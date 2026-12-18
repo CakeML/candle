@@ -301,7 +301,7 @@ let prove_monotonicity_hyps =
 (* Part 3: The final user wrapper, with schematic variables added.           *)
 (* ========================================================================= *)
 
-let the_inductive_definitions = ref [];;
+let the_inductive_definitions = ref ([]:(thm*thm*thm) list);;
 
 let prove_inductive_relations_exist,new_inductive_definition =
   let rec pare_comb qvs tm =

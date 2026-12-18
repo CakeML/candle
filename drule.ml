@@ -162,15 +162,15 @@ let (INSTANTIATE_ALL : instantiation->thm->thm) =
 (* the term after abstracting out the pattern instances) but it'd be slower. *)
 (* ------------------------------------------------------------------------- *)
 
+let safe_insert ((y,x) as n) l =
+  try let z = rev_assoc x l in
+      if compare y z = 0 then l else failwith "safe_insert"
+  with Failure "find" -> n::l;;
+
 let (term_match:term list -> term -> term -> instantiation) =
   let safe_inserta ((y,x) as n) l =
     try let z = rev_assoc x l in
         if aconv y z then l else failwith "safe_inserta"
-    with Failure "find" -> n::l in
-
-  let safe_insert ((y,x) as n) l =
-    try let z = rev_assoc x l in
-        if compare y z = 0 then l else failwith "safe_insert"
     with Failure "find" -> n::l in
 
   let mk_dummy =
