@@ -199,7 +199,50 @@ module Candle = struct
        | 0 -> cmp3 c1 c2
        | c -> c)
     | c -> c
+  (* Targets of candle/boot's lowering of for and while loops. *)
+  let rec for_to i hi f = if i > hi then () else (f i; for_to (i + 1) hi f)
+  let rec for_downto i lo f = if i < lo then () else (f i; for_downto (i - 1) lo f)
+  let rec while_loop c b = if c () then (b (); while_loop c b) else ()
+  (* The representation of Lazy.t; candle/boot lowers lazy e to
+     lazy_from_fun (fun _ -> e). *)
+  type 'a lazy_state =
+      Lazy_delayed of (unit -> 'a)
+    | Lazy_forcing
+    | Lazy_value of 'a
+    | Lazy_raised of exn
+  type 'a lazy_t = Lazy_cell of 'a lazy_state ref
+  let lazy_from_fun f = Lazy_cell (ref (Lazy_delayed f))
 end;;
+
+exception Assert_failure of (string * int * int);;
+
+module Lazy = struct
+  type 'a t = 'a Candle.lazy_t
+  exception Undefined
+  let from_fun f = Candle.lazy_from_fun f
+  let from_val v = Candle.Lazy_cell (ref (Candle.Lazy_value v))
+  let force (Candle.Lazy_cell r) =
+    match !r with
+      Candle.Lazy_value v -> v
+    | Candle.Lazy_raised e -> raise e
+    | Candle.Lazy_forcing -> raise Undefined
+    | Candle.Lazy_delayed f ->
+        r := Candle.Lazy_forcing;
+        (try let v = f () in r := Candle.Lazy_value v; v
+         with e -> (r := Candle.Lazy_raised e; raise e))
+end;;
+
+let pp_exn e =
+  match e with
+  | Assert_failure ("", 0, 0) ->
+      Pretty_printer.token "Assert_failure (an assert failed; Candle does not record its location)"
+  | Assert_failure (f, l, c) ->
+      Pretty_printer.app_block "Assert_failure"
+        [Pretty_printer.tuple [Pretty_printer.pp_string f;
+           Pretty_printer.token (string_of_int l);
+           Pretty_printer.token (string_of_int c)]]
+  | Lazy.Undefined -> Pretty_printer.token "Lazy.Undefined"
+  | _ -> pp_exn e;;
 
 module Bytes = struct
   let length s = Cake.Word8_array.length s

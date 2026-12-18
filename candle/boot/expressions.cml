@@ -102,10 +102,11 @@ structure CandleExpressions = struct
         | [c,lb,u,rb] => rec_cons [(lb,LbraceT),(rb,RbraceT)] c u
         | _ => err "Impossible: nERecCons")
       | NEAssert => (case args of [kw,e] => bind (expect_tok kw AssertT) (fn _ =>
-          fmap (fn x => Ast.App Ast.Opapp [Ast.Ident (Ast.Short "assert"),x]) (ptree_Expr NERecProj e))
+          fmap build_assert (ptree_Expr NERecProj e))
         | _ => err "Impossible: nEAssert")
       | NELazy => (case args of [kw,e] => bind (expect_tok kw LazyT) (fn _ =>
-          fmap (fn x => Ast.App Ast.Opapp [Ast.Ident (Ast.Short "lazy"),x]) (ptree_Expr NERecProj e))
+          fmap (fn x => build_funapp (Ast.Ident (Ast.Long "Candle" (Ast.Short "lazy_from_fun")))
+            [Ast.Fun " u" x]) (ptree_Expr NERecProj e))
         | _ => err "Impossible: nELazy")
       | NEConstr => (case args of [c,e] => bind (ptree_Constr c) (fn path =>
           (* An inline-record constructor applied to {x with ...}, or to
@@ -207,15 +208,19 @@ structure CandleExpressions = struct
       | NEWhile => (case args of [wt,e,dt,b,done] =>
           bind (check_tokens [(wt,WhileT),(dt,DoT),(done,DoneT)]) (fn _ =>
           bind (ptree_Expr NExpr e) (fn x => fmap (fn y =>
-            build_funapp (Ast.Ident (Ast.Short "while")) [x,y]) (ptree_Expr NExpr b)))
+            build_funapp (Ast.Ident (Ast.Long "Candle" (Ast.Short "while_loop")))
+              [Ast.Fun " u" x,Ast.Fun " u" y]) (ptree_Expr NExpr b)))
         | _ => err "Impossible: nEWhile")
       | NEFor => (case args of [ft,id,eq,u,dir,d,dt,b,done] =>
           bind (check_tokens [(ft,ForT),(eq,EqualT),(dt,DoT)]) (fn _ => bind (token dir) (fn tk =>
           if tk <> ToT andalso tk <> DowntoT then err "Expected 'to' or 'downto'" else
           bind (ptree_ValueName id) (fn nm => bind (ptree_Expr NExpr u) (fn ub =>
           bind (ptree_Expr NExpr d) (fn lb => fmap (fn body =>
-            build_funapp (Ast.Ident (Ast.Short "for"))
-              [Ast.Con (Some (bool2id (tk = ToT))) [],Ast.Ident (Ast.Short nm),ub,lb,body])
+            Ast.Let (Some " for_from") ub (Ast.Let (Some " for_to") lb
+              (build_funapp (Ast.Ident (Ast.Long "Candle"
+                 (Ast.Short (if tk = ToT then "for_to" else "for_downto"))))
+                [Ast.Ident (Ast.Short " for_from"),Ast.Ident (Ast.Short " for_to"),
+                 Ast.Fun nm body])))
               (ptree_Expr NExpr b))))))
         | _ => err "Impossible: nEFor")
       | _ => err "ptree_Expr" end

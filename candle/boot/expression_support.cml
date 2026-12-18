@@ -19,6 +19,15 @@ structure CandleExpressionSupport = struct
   fun build_binop s x y = if s = "&&" then Ast.Log Ast.Andalso x y
     else if s = "||" then Ast.Log Ast.Orelse x y
     else Ast.App Ast.Opapp [Ast.App Ast.Opapp [Ast.Ident (Ast.Short s),x],y];
+  (* assert e raises Assert_failure when e is false; assert false has any
+     type. The location in the exception is not tracked: ("", 0, 0). *)
+  fun build_assert x =
+    let val fail = Ast.Raise (Ast.Con (Some (Ast.Short "Assert_failure"))
+          [Ast.Con None [Ast.Lit (Ast.Strlit ""),Ast.Lit (Ast.Intlit 0),Ast.Lit (Ast.Intlit 0)]])
+    in case x of
+        Ast.Con (Some (Ast.Short "False")) [] => fail
+      | _ => Ast.If x (Ast.Con None []) fail
+    end;
   fun build_list_exp xs = List.foldr (fn t => fn e =>
       Ast.Con (Some (Ast.Short "::")) [t,e]) (Ast.Con (Some (Ast.Short "[]")) []) xs;
   fun build_funapp f xs = List.foldl (fn b => fn a => case a of
