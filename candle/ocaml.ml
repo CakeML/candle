@@ -511,6 +511,51 @@ module String = struct
     let up c = let n = Cake.Char.ord c in
       if n >= 97 && n <= 122 then Cake.Char.chr (n - 32) else c in
     Cake.String.implode (Cake.List.map up (Cake.String.explode s))
+  (* Searches for a character, with OCaml's exceptions: Not_found when it is
+     absent, Invalid_argument when the start is not a position of the
+     string. Forward searches use CakeML's String.findi. *)
+  let index_from_opt s i c =
+    if i < 0 || i > Cake.String.size s
+    then raise (Invalid_argument "String.index_from_opt / Bytes.index_from_opt")
+    else Cake.String.findi (fun d -> d = c) i s
+  let index_from s i c =
+    if i < 0 || i > Cake.String.size s
+    then raise (Invalid_argument "String.index_from / Bytes.index_from")
+    else match Cake.String.findi (fun d -> d = c) i s with
+      | Some j -> j
+      | None -> raise Not_found
+  let index_opt s c = Cake.String.findi (fun d -> d = c) 0 s
+  let index s c = match index_opt s c with
+    | Some j -> j
+    | None -> raise Not_found
+  let rindex_from_opt s i c =
+    if i < -1 || i >= Cake.String.size s
+    then raise (Invalid_argument "String.rindex_from_opt / Bytes.rindex_from_opt")
+    else
+      let rec back j =
+        if j < 0 then None
+        else if Cake.String.sub s j = c then Some j
+        else back (j - 1) in
+      back i
+  let rindex_from s i c =
+    if i < -1 || i >= Cake.String.size s
+    then raise (Invalid_argument "String.rindex_from / Bytes.rindex_from")
+    else match rindex_from_opt s i c with
+      | Some j -> j
+      | None -> raise Not_found
+  let rindex_opt s c = rindex_from_opt s (Cake.String.size s - 1) c
+  let rindex s c = match rindex_opt s c with
+    | Some j -> j
+    | None -> raise Not_found
+  let contains_from s i c =
+    if i < 0 || i > Cake.String.size s
+    then raise (Invalid_argument "String.contains_from / Bytes.contains_from")
+    else Cake.String.findi (fun d -> d = c) i s <> None
+  let contains s c = index_opt s c <> None
+  let rcontains_from s i c =
+    if i < 0 || i >= Cake.String.size s
+    then raise (Invalid_argument "String.rcontains_from / Bytes.rcontains_from")
+    else rindex_from_opt s i c <> None
   (* TODO Painful use of Word64s which are always boxed; prime candidate for
      writing in Pancake that's embedded, once that's possible. At that point,
      it should probably move to CakeML as well. *)
@@ -535,6 +580,12 @@ module Array = struct
   let of_list l = Cake.Array.fromList l
   let map f a =
     Cake.Array.tabulate (Cake.Array.length a) (fun i -> f (Cake.Array.sub a i))
+  let mapi f a =
+    Cake.Array.tabulate (Cake.Array.length a) (fun i -> f i (Cake.Array.sub a i))
+  let sub a pos len =
+    if pos < 0 || len < 0 || pos > Cake.Array.length a - len
+    then raise (Invalid_argument "Array.sub")
+    else Cake.Array.tabulate len (fun i -> Cake.Array.sub a (pos + i))
   let init n f =
     if n < 0 then raise (Invalid_argument "Array.init")
     else Cake.Array.tabulate n f

@@ -250,6 +250,10 @@ structure CandleExpressions = struct
           fmap (fn x => (nm,[],annot_exp l x t)) (ptree_Expr NExpr e))))
       | [id,eq,e] => bind (expect_tok eq EqualT) (fn _ => bind (ptree_ValueName id) (fn nm =>
           fmap (fn x => (nm,[],x)) (ptree_Expr NExpr e)))
+      (* (f : t) = e, the same binding as f : t = e *)
+      | [lp,id,c,ty,rp,eq,e] => bind (check_tokens [(lp,LparT),(c,ColonT),(rp,RparT),(eq,EqualT)]) (fn _ =>
+          bind (ptree_ValueName id) (fn nm => bind (ptree_Type ty) (fn t =>
+          fmap (fn x => (nm,[],annot_exp l x t)) (ptree_Expr NExpr e))))
       | _ => Inl (l,"Impossible: nLetRecBinding") end
   and ptree_LetRecBindings pt = case pt of Lf (_,l) => Inl (l,"Expected a list of let rec bindings non-terminal")
     | Nd (n,l) args => if n <> Inl NLetRecBindings then Inl (l,"Expected a list of let rec bindings non-terminal")

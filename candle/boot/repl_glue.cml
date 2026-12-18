@@ -111,34 +111,33 @@ structure Filename = struct
     if dname = currentDir then fname
     else String.concat [dname, dirSep, fname];
   local
-    fun trimSep s = (* trim trailing separators *)
+    (* s without its trailing separators; a string of separators keeps
+       one. *)
+    fun trimSep s =
       let
-        val len = String.size s
         val dsl = String.size dirSep
-        fun search i =
-          if i < dsl then s
-          else if String.substring s i dsl = dirSep then
-            search (i - dsl)
-          else
-            String.substring s 0 i
+        fun keep n =
+          if n > dsl andalso String.substring s (n - dsl) dsl = dirSep
+          then keep (n - dsl)
+          else String.substring s 0 n
       in
-        search (len - 1)
+        keep (String.size s)
       end;
+    (* (dirname, basename), as OCaml's Filename: trailing separators are
+       ignored, "" gives ".", and a string of separators gives "/". *)
     fun splitPath s =
+      if s = "" then (currentDir, currentDir) else
       let
-        val len = String.size s
         val dsl = String.size dirSep
-        val s = trimSep s
+        val t = trimSep s
         fun search i =
-          if i <= dsl then
-            (currentDir, s)
-          else if String.substring s i dsl = dirSep then
-            (String.substring s 0 (i - 1),
-             String.extract s (i + dsl) None)
-          else
-            search (i - dsl)
+          if i < 0 then (currentDir, t)
+          else if String.substring t i dsl = dirSep then
+            (if i = 0 then dirSep else trimSep (String.substring t 0 i),
+             String.extract t (i + dsl) None)
+          else search (i - 1)
       in
-        search (len - 1)
+        if t = dirSep then (dirSep, dirSep) else search (String.size t - dsl)
       end;
   in
     fun basename s = let val (_, b) = splitPath s in b end;
