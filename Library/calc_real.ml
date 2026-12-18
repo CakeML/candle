@@ -1726,9 +1726,9 @@ let ELIMINATE_DEF =
 (* Overall conversion.                                                       *)
 (* ------------------------------------------------------------------------- *)
 
-type realcalc =
-  ((num * num) ref * (num -> num)) * ((num * thm) ref * (num -> thm))
-let realcalc_cache = ref ([] : (term * realcalc) list)
+let realcalc_cache =
+  ref ([]: (term * (((num * num) ref * (num -> num)) *
+                    ((num * thm) ref * (num -> thm)))) list);;
 
 let REALCALC_CONV,thm_eval,raw_eval,thm_wrap =
   let a_tm = `a:real` and n_tm = `n:num` and n'_tm = `n':num`
@@ -2098,7 +2098,7 @@ let REALCALC_CONV,thm_eval,raw_eval,thm_wrap =
       let ax0 = abs_num x0 in
       let r = log2(ax0) -/ num 1 in
       let get_ek(acc) =
-        if r </ num 0 then
+        if r < num 0 then
           let p = find_msd rfn in
           let e = acc +/ p +/ num 1 in
           let k = e +/ p in e,k

@@ -1113,7 +1113,7 @@ let INT_POLY_CONV =
     SEMIRING_NORMALIZERS_CONV sth rth
      (is_semiring_constant,
       SEMIRING_ADD_CONV,SEMIRING_MUL_CONV,SEMIRING_POW_CONV)
-     Term.(<) in
+     (<) in
   INT_POLY_CONV;;
 
 (* ------------------------------------------------------------------------- *)
@@ -1826,7 +1826,7 @@ let INT_RED_CONV =
 let INT_REDUCE_CONV = DEPTH_CONV INT_RED_CONV;;
 
 let int_compute_add_convs =
-  let convlist = map (fun (pat,the_conv) ->
+  let convlist = map (fun pat,the_conv ->
     let c,args = strip_comb pat in (c,length args,the_conv))
     int_red_conv_list in
   fun (compset:Compute.compset) ->
@@ -1887,10 +1887,10 @@ let INT_REM_DOWN_CONV =
    ((addmul_conv THENC LAND_CONV downconv) ORELSEC
     (mod_conv THENC downconv) ORELSEC
     SUB_CONV downconv) tm
-  and upconv tm =
+  and upconv =
     GEN_REWRITE_CONV DEPTH_CONV
      [INT_NEG_REM; INT_ADD_REM; INT_SUB_REM; INT_MUL_REM;
-      INT_POW_REM; INT_REM_REM] tm in
+      INT_POW_REM; INT_REM_REM] in
   downconv THENC upconv;;
 
 (* ------------------------------------------------------------------------- *)
@@ -2169,7 +2169,7 @@ let ARITH_RULE =
       let th1 = init_conv tm in
       let tm1 = rand(concl th1) in
       let avs,bod = strip_forall tm1 in
-      let nim = setify Term.(<=) (find_terms is_numimage bod) in
+      let nim = setify(find_terms is_numimage bod) in
       let gvs = map (genvar o type_of) nim in
       let pths = map (fun v -> SPEC (rand v) INT_POS) nim in
       let ibod = itlist (curry mk_imp o concl) pths bod in

@@ -5,8 +5,6 @@
 structure CandleGrammarSupport = struct
   open CandleTokens;
   open CandleTree;
-  fun identity x = x;
-  fun append a b = a @ b;
   fun foldl f acc xs = List.foldl (fn x => fn a => f a x) acc xs;
   fun sumID x = case x of Inl a => a | Inr b => b;
   fun mktokLf t = [Lf t];
@@ -18,16 +16,16 @@ structure CandleGrammarSupport = struct
   fun tok p f = CandlePeg.Tok p f;
   fun seq a b f = CandlePeg.Seq a b f;
   fun rpt e f = CandlePeg.Rpt e f;
-  fun pnt n = CandlePeg.Nt (Inl n) identity;
+  fun pnt n = CandlePeg.Nt (Inl n) id;
   fun choicel xs = case xs of
       [] => CandlePeg.Not (empty []) []
     | h::t => CandlePeg.Choice h (choicel t) sumID;
   fun pegf sym f = seq sym (empty []) (fn a => fn b => f a);
   fun seql xs f = pegf
-    (List.foldr (fn p => fn acc => seq p acc append) (empty []) xs) f;
+    (List.foldr (fn p => fn acc => seq p acc List.@) (empty []) xs) f;
   fun try sym = choicel [sym,empty []];
   fun peg_linfix tgt rptsym opsym =
-    seq rptsym (rpt (seq opsym rptsym append) List.concat)
+    seq rptsym (rpt (seq opsym rptsym List.@) List.concat)
       (fn a => fn b => case a of
          [] => [] | h::_ => [mk_linfix tgt (mkNd tgt [h]) b]);
   fun tokeq t = tok (fn x => x = t) mktokLf;
@@ -35,6 +33,7 @@ structure CandleGrammarSupport = struct
   fun tokIdP p = tok (fn t => case t of IdentT s => p s | _ => False) mktokLf;
   fun tokPragma u = tok (fn t => case t of PragmaT s => True | _ => False) mktokLf;
   fun isInt t = case t of IntT _ => True | _ => False;
+  fun isFloat t = case t of FloatT _ => True | _ => False;
   fun isString t = case t of StringT _ => True | _ => False;
   fun isChar t = case t of CharT _ => True | _ => False;
   fun isIdent t = case t of IdentT _ => True | _ => False;

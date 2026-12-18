@@ -5386,7 +5386,7 @@ let new_inductive_set =
     let tm = snd(splitlist(dest_binop `(==>)`) tm) in
     let tm = snd(dest_binary "IN" tm) in
     fst(strip_comb tm) in
-  let find_pvars = setify Term.(<) o map rule_head o binops `(/\)` in
+  let find_pvars = setify o map rule_head o binops `(/\)` in
   fun tm ->
     let pvars = find_pvars tm in
     let dtm = remove_in_transf pvars tm in

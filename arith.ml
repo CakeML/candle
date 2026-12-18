@@ -1720,9 +1720,9 @@ let MOD_DOWN_CONV =
    ((addmul_conv THENC LAND_CONV downconv) ORELSEC
     (mod_conv THENC downconv) ORELSEC
     SUB_CONV downconv) tm
-  and upconv tm =
+  and upconv =
     GEN_REWRITE_CONV DEPTH_CONV
-     [MOD_SUC_MOD; MOD_ADD_MOD; MOD_MULT_MOD2; MOD_EXP_MOD; MOD_MOD_REFL] tm in
+     [MOD_SUC_MOD; MOD_ADD_MOD; MOD_MULT_MOD2; MOD_EXP_MOD; MOD_MOD_REFL] in
   downconv THENC upconv;;
 
 (* ------------------------------------------------------------------------- *)
@@ -1735,7 +1735,7 @@ let NUM_CANCEL_CONV =
     else if l2 = [] then (i,l1@l1',l2') else
     let h1 = hd l1 and h2 = hd l2 in
     if h1 = h2 then minter (h1::i) l1' l2' (tl l1) (tl l2)
-    else if Term.(<) h1 h2 then minter i (h1::l1') l2' (tl l1) l2
+    else if h1 < h2 then minter i (h1::l1') l2' (tl l1) l2
     else minter i l1' (h2::l2') l1 (tl l2) in
   let add_tm = `(+)` and eq_tm = `(=) :num->num->bool` in
   let EQ_ADD_LCANCEL_0' =
@@ -1744,8 +1744,8 @@ let NUM_CANCEL_CONV =
   let AC_RULE = AC ADD_AC in
   fun tm ->
     let l,r = dest_eq tm in
-    let lats = sort Term.(<=) (binops `(+)` l)
-    and rats = sort Term.(<=) (binops `(+)` r) in
+    let lats = sort (<=) (binops `(+)` l)
+    and rats = sort (<=) (binops `(+)` r) in
     let i,lats',rats' = minter [] [] [] lats rats in
     let l' = list_mk_binop add_tm (i @ lats')
     and r' = list_mk_binop add_tm (i @ rats') in
@@ -1885,8 +1885,8 @@ let BITS_ELIM_CONV : conv =
     REWRITE_TAC[EQ_MULT_LCANCEL] THEN
     REWRITE_TAC[TWO; NOT_SUC]))
   and mvar,nvar = `m:num`,`n:num` in
-  let rec BITS_ELIM_CONV tm =
-    match tm with
+  let rec BITS_ELIM_CONV : conv =
+    fun tm -> match tm with
       Const("_0",_) -> ZERO_pth
     | Var _ | Const _ -> REFL tm
     | Comb(Const("NUMERAL",_),mtm) ->

@@ -438,9 +438,9 @@ let ground_lit ((suba, _), _ as sub) (p, l) =
 
 end
 
-module Substoff (Sub : Substitution) = struct
+module Substoff = struct
 
-include Sub
+include Substarray
 
 let eq (sub, off) l1 l2 = eq_lit sub l1 l2
 
@@ -462,7 +462,7 @@ end
 
 module Cop = struct
 
-module Subst = Substoff (Substarray)
+module Subst = Substoff
 
 type search_opts =
 { cut1 : bool
