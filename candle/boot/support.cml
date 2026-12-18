@@ -9,6 +9,10 @@ end;
 structure CandleSupport = struct
   open CandleLocation;
   val unknown_loc = Locs Unknownpt Unknownpt;
+  (* The warnings of the phrase being parsed, latest first: constructs whose
+     lowering drops a check that OCaml makes. CandleParser.parse returns them. *)
+  val warnings = Ref ([] : (locs * string) list);
+  fun warn l msg = warnings := (l,msg) :: !warnings;
   val init_loc = Posn 0 0;
   fun next_loc n loc =
     case loc of Posn r c => Posn r (c + n) | _ => loc;

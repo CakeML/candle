@@ -25,7 +25,9 @@ structure CandleGrammar = struct
     | NDefinition | NTopLet | NTopLetRec | NModuleItem | NModuleItems | NOpen
     | NModExpr | NModuleDef | NModuleType | NSemis | NExprItem | NExprItems
     | NDefItem | NShiftOp | NMultOp | NAddOp | NRelOp | NAndOp | NOrOp
-    | NCatOp | NPrefixOp | NAssignOp | NPatLiteral | NStart | NCakeMLPragma;
+    | NCatOp | NPrefixOp | NAssignOp | NPatLiteral | NStart | NCakeMLPragma
+    | NIncludeDef | NELocalOpen | NEPlainRecord | NEPlainUpdate | NFieldSel
+    | NPPlainRec | NPFieldPat;
   type rule = (CandleTokens.token,(nonterm,int) sum,
     (CandleTokens.token,nonterm) CandleTree.tree list,string) CandlePeg.symbol;
 end;
@@ -120,8 +122,10 @@ structure CandleGrammar = struct
              try (pnt NModuleItem),
              try (pnt NSemis)]
             (bindNT NModuleItems);
+  (* As in HOL Light's pa_j syntax, an expression item needs no ;; before it
+     when the previous item cannot continue into it (assert e after a let). *)
   fun rule_NModuleItem u : rule =
-       seql [choicel [pnt NExprItem, pnt NDefItem],
+       seql [choicel [pnt NExprItem, pnt NDefItem, pnt NExprItems],
              try (pnt NModuleItem)]
             (bindNT NModuleItem);
   fun rule_NTopLet u : rule =
@@ -166,6 +170,7 @@ structure CandleGrammar = struct
   fun rule_NDefinition u : rule =
        pegf (choicel [pnt NTopLetRec,
                       pnt NTopLet,
+                      pnt NIncludeDef,
                       pnt NTypeDefinition,
                       pnt NExcDefinition,
                       pnt NOpen,
@@ -238,9 +243,12 @@ structure CandleGrammar = struct
        seql [tokeq SigT, try (pnt NSigItems), tokeq EndT]
             (bindNT NSigSpec);
   fun rule_NModuleType u : rule =
-       pegf (choicel [pnt NModTypePath,
+       seql [choicel [pnt NModTypePath,
                       pnt NSigSpec,
-                      seql [tokeq LparT, pnt NModuleType, tokeq RparT] id])
+                      seql [tokeq LparT, pnt NModuleType, tokeq RparT] id],
+             rpt (seql [choicel [tokeq WithT, tokeq AndT], tokeq TypeT,
+                        pnt NTypeConstr, tokeq EqualT, pnt NType] id)
+                 List.concat]
             (bindNT NModuleType);
   fun rule_NModuleTypeDef u : rule =
        seql [tokeq ModuleT, tokeq TypeT, pnt NModTypeName, tokeq EqualT,
@@ -268,8 +276,8 @@ structure CandleGrammar = struct
                       tokeq RparT]
                      (bindNT NTypeParams)];
   fun rule_NTypeInfo u : rule =
-       seql [tokeq EqualT,
-             choicel [pnt NType, pnt NTypeRepr]]
+       seql [tokeq EqualT, try (tokeq PrivateT),
+             choicel [pnt NType, pnt NTypeRepr, pnt NRecord]]
             (bindNT NTypeInfo);
   fun rule_NTypeRepr u : rule =
        seql [try (tokeq BarT), pnt NConstrDecl, try (pnt NTypeReprs)]
@@ -309,7 +317,7 @@ structure CandleGrammar = struct
        seql [pnt NFieldDec, try (seql [tokeq SemiT, pnt NFieldDecs] id)]
             (bindNT NFieldDecs);
   fun rule_NFieldDec u : rule =
-       seql [pnt NFieldName, tokeq ColonT, pnt NType]
+       seql [try (tokeq MutableT), pnt NFieldName, tokeq ColonT, pnt NType]
             (bindNT NFieldDec);
   fun rule_NConstrArgs u : rule =
        seql [pnt NTConstr, rpt (seql [tokeq StarT, pnt NTConstr] id) List.concat]
@@ -372,13 +380,15 @@ structure CandleGrammar = struct
   fun rule_NLiteral u : rule =
        choicel [
          tok isInt    (fn t => bindNT NLiteral (mktokLf t)),
+         tok isFloat  (fn t => bindNT NLiteral (mktokLf t)),
          tok isString (fn t => bindNT NLiteral (mktokLf t)),
          tok isChar   (fn t => bindNT NLiteral (mktokLf t)),
          tok (fn x => x = TrueT orelse x = FalseT) (fn t => bindNT NLiteral (mktokLf t))];
   fun rule_NIdent u : rule =
        tok isIdent (fn t => bindNT NIdent (mktokLf t));
   fun rule_NUpdate u : rule =
-       seql [pnt NFieldName, tokeq EqualT, pnt NEIf]
+       seql [try (seql [pnt NModulePath, tokeq DotT] id),
+             pnt NFieldName, tokeq EqualT, pnt NEIf]
             (bindNT NUpdate);
   fun rule_NUpdates u : rule =
        seql [pnt NUpdate, try (seql [tokeq SemiT, pnt NUpdates] id)]
@@ -390,11 +400,15 @@ structure CandleGrammar = struct
   fun rule_NEBase u : rule =
        choicel [
          pegf (pnt NLiteral) (bindNT NEBase),
+         (* NELocalOpen goes before NConstr: M.(e) is not M applied to .(e) *)
+         pegf (pnt NELocalOpen) (bindNT NEBase),
          pegf (pnt NValuePath) (bindNT NEBase),
          (* NERecUpdate goes before NConstr, because they coincide *)
          pegf (pnt NERecUpdate) (bindNT NEBase),
          pegf (pnt NConstr) (bindNT NEBase),
          pegf (pnt NEList) (bindNT NEBase),
+         pegf (pnt NEPlainUpdate) (bindNT NEBase),
+         pegf (pnt NEPlainRecord) (bindNT NEBase),
          seql [tokeq LparT, tokeq RparT] (bindNT NEBase),
          seql [tokeq BeginT, tokeq EndT] (bindNT NEBase),
          seql [tokeq LparT, pnt NExpr,
@@ -414,8 +428,12 @@ structure CandleGrammar = struct
        seql [tokeq DotT, tokeq LbrackT, pnt NExpr, tokeq RbrackT]
             (bindNT NStrIdx);
   fun rule_NEIndex u : rule =
-       seql [pnt NEPrefix, try (choicel [pnt NStrIdx, pnt NArrIdx])]
-            (bindNT NEIndex);
+       seql [pnt NEPrefix,
+             rpt (choicel [pnt NStrIdx, pnt NArrIdx, pnt NFieldSel]) List.concat]
+            (fn l => case l of
+                   [] => []
+                 | h::t => [foldl (fn a => fn b => mkNd (Inl NEIndex) [a, b])
+                                  (mkNd (Inl NEIndex) [h]) t]);
   val rules : ((nonterm,int) sum * rule) list = [
 (Inl NEList,rule_NEList ()),
 (Inl NLiteral,rule_NLiteral ()),
@@ -461,8 +479,12 @@ structure CandleGrammar = struct
        pegf (choicel (List.map pnt [NELazy, NEAssert, NERecCons, NEConstr, NEFunapp,
                                NERecProj]))
             (bindNT NEApp);
+  (* As in OCaml, an if expression may be the last operand of an operator
+     (x := if c then a else b). *)
   fun rule_NEUnclosed u : rule =
        pegf (choicel [
+               seql [tokeq IfT, pnt NExpr, tokeq ThenT, pnt NEIf,
+                     try (seql [tokeq ElseT, pnt NEIf] id)] (bindNT NEIf),
                pnt NELetRec, pnt NELet, pnt NEMatch, pnt NEFun, pnt NEFunction,
                pnt NETry, pnt NEWhile, pnt NEFor, pnt NEApp])
             (bindNT NEUnclosed);
@@ -471,17 +493,29 @@ structure CandleGrammar = struct
              tokeq InT, pnt NExpr]
             (bindNT NELetRec);
   fun rule_NELet u : rule =
-       seql [tokeq LetT, pnt NLetBindings,
-             tokeq InT, pnt NExpr]
+       pegf (choicel [seql [tokeq LetT, tokeq ModuleT, pnt NModuleName,
+                            tokeq EqualT, pnt NModExpr, tokeq InT, pnt NExpr] id,
+                      seql [tokeq LetT, tokeq OpenT, pnt NModulePath,
+                            tokeq InT, pnt NExpr] id,
+                      seql [tokeq LetT, pnt NLetBindings,
+                            tokeq InT, pnt NExpr] id])
             (bindNT NELet);
   fun rule_NEMatch u : rule =
        seql [tokeq MatchT, pnt NExpr, tokeq WithT, pnt NPatternMatch]
             (bindNT NEMatch);
+  (* As in HOL Light's pa_j syntax, fun also takes a single full pattern
+     (fun x, y -> e and fun x as y -> e), and a result annotation is a type
+     application, so that its -> ends the parameters. *)
   fun rule_NEFun u : rule =
-       seql [tokeq FunT, pnt NPatterns,
-             try (seql [tokeq ColonT, pnt NType] id),
-             tokeq RarrowT, pnt NExpr]
-            (bindNT NEFun);
+       choicel [
+         seql [tokeq FunT, pnt NPatterns,
+               try (seql [tokeq ColonT, pnt NTConstr] id),
+               tokeq RarrowT, pnt NExpr]
+              (bindNT NEFun),
+         seql [tokeq FunT, pnt NPattern,
+               try (seql [tokeq ColonT, pnt NTConstr] id),
+               tokeq RarrowT, pnt NExpr]
+              (bindNT NEFun)];
   val rules : ((nonterm,int) sum * rule) list = [
 (Inl NERecProj,rule_NERecProj ()),
 (Inl NEAssert,rule_NEAssert ()),
@@ -626,7 +660,8 @@ structure CandleGrammar = struct
                       pnt NEAssign])
             (bindNT NEIf);
   fun rule_NESeq u : rule =
-       seql [pnt NEIf, try (seql [tokeq SemiT, pnt NExpr] id)]
+       seql [pnt NEIf, try (choicel [seql [tokeq SemiT, pnt NExpr] id,
+                                     tokeq SemiT])]
             (bindNT NESeq);
   fun rule_NExpr u : rule =
        pegf (choicel [pnt NESeq])
@@ -698,7 +733,7 @@ structure CandleGrammar = struct
                      (bindNT NPatLiteral)];
   fun rule_NPBase u : rule =
        pegf (choicel [pnt NPatLiteral, pnt NValueName, pnt NPAny, pnt NPList,
-                      pnt NPPar, pnt NConstr])
+                      pnt NPPar, pnt NConstr, pnt NPPlainRec])
             (bindNT NPBase);
   fun rule_NPRecFields u : rule =
        seql [tokeq LbraceT,
@@ -744,7 +779,52 @@ end;
 structure CandleGrammar = struct
   open CandleGrammar;
   local
-  val rule_list = List.concat [chunk_0 (),chunk_1 (),chunk_2 (),chunk_3 (),chunk_4 (),chunk_5 (),chunk_6 (),chunk_7 (),chunk_8 (),chunk_9 (),chunk_10 ()];
+  fun rule_NIncludeDef u : rule =
+       seql [tokeq IncludeT, pnt NModExpr]
+            (bindNT NIncludeDef);
+  (* Plain records: {f = e; ...}, {e with f = e; ...}, the field selection
+     e.f or e.M.f, and the pattern {f = p; f; ...; _}. *)
+  fun rule_NEPlainRecord u : rule =
+       seql [tokeq LbraceT, pnt NUpdates, try (tokeq SemiT), tokeq RbraceT]
+            (bindNT NEPlainRecord);
+  fun rule_NEPlainUpdate u : rule =
+       seql [tokeq LbraceT, pnt NEIndex, tokeq WithT, pnt NUpdates,
+             try (tokeq SemiT), tokeq RbraceT]
+            (bindNT NEPlainUpdate);
+  fun rule_NFieldSel u : rule =
+       seql [tokeq DotT, try (seql [pnt NModulePath, tokeq DotT] id),
+             pnt NFieldName]
+            (bindNT NFieldSel);
+  fun rule_NPPlainRec u : rule =
+       seql [tokeq LbraceT, pnt NPFieldPat,
+             rpt (seql [tokeq SemiT, pnt NPFieldPat] id) List.concat,
+             try (seql [tokeq SemiT, tokeq AnyT] id),
+             try (tokeq SemiT), tokeq RbraceT]
+            (bindNT NPPlainRec);
+  fun rule_NPFieldPat u : rule =
+       seql [try (seql [pnt NModulePath, tokeq DotT] id), pnt NFieldName,
+             try (seql [tokeq EqualT, pnt NPattern] id)]
+            (bindNT NPFieldPat);
+  fun rule_NELocalOpen u : rule =
+       seql [pnt NModulePath, tokeq DotT, tokeq LparT, pnt NExpr, tokeq RparT]
+            (bindNT NELocalOpen);
+  val rules : ((nonterm,int) sum * rule) list = [
+(Inl NIncludeDef,rule_NIncludeDef ()),
+(Inl NELocalOpen,rule_NELocalOpen ()),
+(Inl NEPlainRecord,rule_NEPlainRecord ()),
+(Inl NEPlainUpdate,rule_NEPlainUpdate ()),
+(Inl NFieldSel,rule_NFieldSel ()),
+(Inl NPPlainRec,rule_NPPlainRec ()),
+(Inl NPFieldPat,rule_NPFieldPat ())
+  ];
+  in
+  fun chunk_11 u = rules;
+  end;
+end;
+structure CandleGrammar = struct
+  open CandleGrammar;
+  local
+  val rule_list = List.concat [chunk_0 (),chunk_1 (),chunk_2 (),chunk_3 (),chunk_4 (),chunk_5 (),chunk_6 (),chunk_7 (),chunk_8 (),chunk_9 (),chunk_10 (),chunk_11 ()];
   val rule_vector = Vector.fromList (List.map snd rule_list);
   fun lookup name = case name of
       Inl NCakeMLPragma => Some (Vector.sub rule_vector 0)
@@ -876,6 +956,13 @@ structure CandleGrammar = struct
     | Inl NPattern => Some (Vector.sub rule_vector 126)
     | Inl NPatterns => Some (Vector.sub rule_vector 127)
     | Inl NStart => Some (Vector.sub rule_vector 128)
+    | Inl NIncludeDef => Some (Vector.sub rule_vector 129)
+    | Inl NELocalOpen => Some (Vector.sub rule_vector 130)
+    | Inl NEPlainRecord => Some (Vector.sub rule_vector 131)
+    | Inl NEPlainUpdate => Some (Vector.sub rule_vector 132)
+    | Inl NFieldSel => Some (Vector.sub rule_vector 133)
+    | Inl NPPlainRec => Some (Vector.sub rule_vector 134)
+    | Inl NPFieldPat => Some (Vector.sub rule_vector 135)
     | _ => None;
   val grammar = (lookup,"Unexpected end-of-file","Unexpected token",
                  "Expected token, found end-of-file","Not combinator failed");

@@ -43,20 +43,73 @@ structure CandleExpressionSupport = struct
     let val sorted = List.sort (fn (f,_) => fn (g,_) => String.< f g) upds
     in fmap (fn id => build_funapp (Ast.Ident id) (List.map snd sorted))
       (build_record_cons_id (List.map fst sorted) path) end;
+  (* Record types (see record_fields): field selection, construction, the
+     copy {e with ...} and assignment to a mutable field or array element. *)
+  fun deref e = Ast.App Ast.Opderef [e];
+  fun build_field_get l path f x = case lookup_field path f of
+      Some ((cn,_,muts),q) => fmap (fn ns =>
+        let val p = build_record_proj ns f x in if List.member f muts then deref p else p end)
+        (path_to_ns l (q @ [cn]))
+    | None => (case path of [] => Inl (l,"Unbound record field " ^ f)
+              | _ => fmap (fn ns => build_record_proj ns f x) (path_to_ns l path));
+  fun build_plain_record l upds = case upds of [] => Inl (l,"Empty record")
+    | (r,_)::rs => (case lookup_record r (List.map fst rs) of
+        Inl msg => Inl (l,msg)
+      | Inr None => Inl (l,"Unbound record field " ^ snd r)
+      | Inr (Some ((cn,fields,muts),q)) =>
+          if List.sort (fn a => fn b => String.< a b) (List.map (fn ((_,g),_) => g) upds) <> fields
+          then Inl (l,"Some record fields are undefined or repeated")
+          else
+            let val sorted = List.sort (fn (f,_) => fn (g,_) => String.< f g)
+                  (List.map (fn ((_,g),v) =>
+                    (g,if List.member g muts then Ast.App Ast.Opref [v] else v)) upds)
+                val vals = List.map snd sorted
+            in fmap (fn id => Ast.Con (Some id)
+                 (case vals of _::_::_ => [Ast.Con None vals] | _ => vals))
+                 (path_to_ns l (q @ [cn])) end);
+  fun build_plain_update l x upds = case upds of [] => Inl (l,"Empty record update")
+    | (r,_)::rs => (case lookup_record r (List.map fst rs) of
+        Inl msg => Inl (l,msg)
+      | Inr None => Inl (l,"Unbound record field " ^ snd r)
+      | Inr (Some ((cn,fields,muts),q)) =>
+          if not (List.all (fn ((_,g),_) => List.member g fields) upds) then
+            Inl (l,"The record fields in this update belong to different types")
+          else bind (path_to_ns l (q @ [cn])) (fn ns =>
+            let val r = Ast.Ident (Ast.Short " w")
+                fun value g = case List.find (fn ((_,h),_) => h = g) upds of
+                    Some (_,v) => if List.member g muts then Ast.App Ast.Opref [v] else v
+                  | None => let val p = build_record_proj ns g r in
+                      if List.member g muts then Ast.App Ast.Opref [deref p] else p end
+            (* The source is matched against the type's constructor, so a
+               source of another record type is a type error even when no
+               field of it is copied. *)
+            in fmap (fn c => Ast.Mat x [(Ast.Pas (Ast.Pcon (Some ns) [Ast.Pany]) " w",c)])
+                 (build_record_cons (q @ [cn]) (List.map (fn g => (g,value g)) fields)) end));
+  fun build_assign l lhs v = case lhs of
+      Ast.App Ast.Opderef [r] => Inr (Ast.App Ast.Opassign [r,v])
+    | Ast.App Ast.Opapp [Ast.App Ast.Opapp [Ast.Ident (Ast.Long "Array" (Ast.Short "get")),a],i] =>
+        Inr (build_funapp (Ast.Ident (Ast.Long "Array" (Ast.Short "set"))) [a,i,v])
+    | _ => Inl (l,"The left side of <- must be a mutable record field or an array element");
   fun mk_record_match_aux recv cons body fields = case fields of [] => body
     | f::fs => Ast.Let (Some f) (build_record_proj cons f (Ast.Ident (Ast.Short recv)))
         (mk_record_match_aux recv cons body fs);
   fun mk_record_match cons fs recv body = Ast.Mat (Ast.Ident (Ast.Short recv))
     [(Ast.Pcon (Some cons) [Ast.Pany],mk_record_match_aux recv cons body fs)];
-  fun build_fun_lam body pats = List.foldr (fn p => fn b => case p of
-      Inl (c,fs) => Ast.Fun "" (mk_record_match c fs "" b)
-    | Inr (Ast.Pvar x) => Ast.Fun x b
-    | Inr p => Ast.Fun "" (Ast.Mat (Ast.Ident (Ast.Short "")) [(p,b)])) body pats;
+  fun build_match_row mvar row = case row of
+      (Inl (c,fs),x) => (Ast.Pcon (Some c) [Ast.Pany],mk_record_match c fs mvar x)
+    | (Inr p,x) => (p,x);
+  (* Each parameter is the list of alternatives of its or-pattern; a
+     parameter with several matches them in turn, each row with its own copy
+     of the body, as match arms do. *)
+  fun match_param alts b = Ast.Mat (Ast.Ident (Ast.Short ""))
+    (List.map (fn p => build_match_row "" (p,b)) alts);
+  fun build_fun_lam body pats = List.foldr (fn alts => fn b => case alts of
+      [Inr (Ast.Pvar x)] => Ast.Fun x b
+    | _ => Ast.Fun "" (match_param alts b)) body pats;
   fun build_letrec binds = List.map (fn (f,ps,x) => case ps of
       [] => (f,("",Ast.App Ast.Opapp [x,Ast.Ident (Ast.Short "")]))
-    | Inl (c,fs)::rest => (f,("",mk_record_match c fs "" (build_fun_lam x rest)))
-    | Inr (Ast.Pvar v)::rest => (f,(v,build_fun_lam x rest))
-    | Inr p::rest => (f,("",Ast.Mat (Ast.Ident (Ast.Short "")) [(p,build_fun_lam x rest)]))) binds;
+    | [Inr (Ast.Pvar v)]::rest => (f,(v,build_fun_lam x rest))
+    | alts::rest => (f,("",match_param alts (build_fun_lam x rest)))) binds;
   (* The binding b around rest. *)
   fun bind_one b rest = case b of
       Inl (Inl (c,fs),x) => Ast.Let (Some " r") x (mk_record_match c fs " r" rest)
@@ -106,9 +159,6 @@ structure CandleExpressionSupport = struct
   fun build_lets body binds =
     let val (firsts,seconds) = simultaneous binds
     in List.foldr bind_one body (firsts @ seconds) end;
-  fun build_match_row mvar row = case row of
-      (Inl (c,fs),x) => (Ast.Pcon (Some c) [Ast.Pany],mk_record_match c fs mvar x)
-    | (Inr p,x) => (p,x);
   fun smartMat mvar rows = case rows of [(Inr Ast.Pany,y)] => y
     | _ => Ast.Mat (Ast.Ident (Ast.Short mvar)) (List.map (build_match_row mvar) rows);
   (* Each row is (alternatives, body, guard), the rows in reverse order. A

@@ -54,6 +54,11 @@ structure CandleLexer = struct
       [] => Some (ErrorS,CandleLocation.Locs loc loc,cs)
     | #"\""::tl => Some (StringS (List.rev acc),CandleLocation.Locs loc loc,tl)
     | #"\n"::tl => scan_strlit (#"\n"::acc) tl (next_line loc)
+    (* \ at the end of a line skips the newline and the next line's leading
+       spaces and tabs, as in OCaml. *)
+    | #"\\" :: #"\n" :: tl =>
+        let val (blanks,rest) = List.split (fn c => not (Char.contains " \t" c)) tl
+        in scan_strlit acc rest (next_loc (List.length blanks) (next_line loc)) end
     | #"\\"::_ =>
         (case scan_escseq cs loc of
           None => Some (ErrorS,CandleLocation.Locs loc loc,cs)

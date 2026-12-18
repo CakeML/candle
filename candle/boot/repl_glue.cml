@@ -47,11 +47,21 @@ structure Candle_boot = struct
               line, "\n", underline, "\n"] end
       | _ => "unknown location";
   in
+    (* Whether the parser's warnings are printed (to stderr). A phrase is
+       parsed after the phrases before it have run, so setting this affects
+       the phrases that follow. *)
+    val warnings = Ref True;
     (* Parses Candle source text. A failure is printed in the compiler's
        format and gives None. *)
     fun parse text =
       (case CandleParser.parse text of
-         Inr decs => Some decs
+         Inr (decs, ws) =>
+           ((if !warnings then
+               List.app (fn (loc, message) =>
+                 TextIO.print_err ("Warning: " ^ message ^ ", at " ^
+                                   locs_to_string text loc ^ "\n")) ws
+             else ());
+            Some decs)
        | Inl (loc, message) =>
            (print (message ^ "\nParsing failed at " ^
                    locs_to_string text loc ^ "\n");
@@ -208,18 +218,20 @@ structure Lexer = struct
 
   datatype directive =
       D_load
+    | D_loadt
     | D_need
     | D_use;
 
   fun string_of_directive d =
     case d of
       D_load => "load"
+    | D_loadt => "loadt"
     | D_need => "need"
     | D_use => "use";
 
   datatype token =
       T_begin | T_end | T_struct | T_sig | T_semis | T_newline
-    | T_use | T_needs | T_loads (* converted into directives *)
+    | T_use | T_needs | T_loads | T_loadt (* converted into directives *)
     | T_other string
     | T_symb string
     | T_comment string
@@ -251,6 +263,7 @@ structure Lexer = struct
     | T_spaces s => s
     | T_use => "#use"
     | T_loads => "loads"
+    | T_loadt => "loadt"
     | T_needs => "needs"
     | T_done => "(* shouldn't happen *)";
 
@@ -258,6 +271,7 @@ structure Lexer = struct
     case t of
       T_needs => Some D_need
     | T_loads => Some D_load
+    | T_loadt => Some D_loadt
     | T_use => Some D_use
     | _ => None;
 
@@ -271,7 +285,8 @@ structure Lexer = struct
       (* top-level directives *)
       ("#use",   T_use),
       ("needs",  T_needs),
-      ("loads",  T_loads)];
+      ("loads",  T_loads),
+      ("loadt",  T_loadt)];
     fun tok_from_keyword s =
       case Alist.lookup keywords s of
         None => T_other s
@@ -524,6 +539,7 @@ structure Cakeml = struct
             let
               val loader = case pragma of
                              Lexer.D_load => load_file
+                           | Lexer.D_loadt => load_file
                            | Lexer.D_need => load1
                            | Lexer.D_use => load_use
             in
@@ -588,10 +604,38 @@ structure Cakeml = struct
       case next_token () of
         Some (Lexer.T_spaces _) => next_nonspace ()
       | res => res;
+    (* OCaml's #install_printer and #remove_printer. Candle has no table of
+       printers: it prints a value of type t with the function pp_t in
+       scope. Such a phrase is dropped, with a warning. *)
+    fun is_printer_directive tok =
+      case tok of
+        Lexer.T_other s => s = "#install_printer" orelse s = "#remove_printer"
+      | _ => False;
+    fun warn_printer_directive tok =
+      case tok of
+        Lexer.T_other s =>
+          if !Candle_boot.warnings then
+            TextIO.print_err ("Warning: " ^ s ^ " is ignored; Candle prints a value of type t with the pp_t in scope, in " ^
+                              (case !stack of f::_ => f | [] => "the input") ^ "\n")
+          else ()
+      | _ => ();
+    fun skip_phrase () =
+      case next_token () of
+        None => ()
+      | Some Lexer.T_semis => ()
+      | Some Lexer.T_done => Buffer.push_front input_buffer Lexer.T_done
+      | Some _ => skip_phrase ();
     fun scan level =
       ((case next_token () of
          None => None
+       (* As in OCaml's #use, the end of a file ends its last phrase. *)
        | Some (Lexer.T_done) =>
+           if level = 0 andalso !hasContent then
+             (Buffer.push_front input_buffer Lexer.T_done;
+              prompt := !prompt1;
+              hasContent := False;
+              Some (Buffer.flush output_buffer))
+           else
            ((case popLoad () of
                Some (fname, rest) =>
                  (print ("- Finished loading " ^ fname ^ "\n");
@@ -599,6 +643,8 @@ structure Cakeml = struct
              | None => failwith "repl_glue.cml: scan - should be unreachable");
             scan level)
        | Some tok =>
+           if level = 0 andalso not (!hasContent) andalso is_printer_directive tok
+           then (warn_printer_directive tok; skip_phrase (); scan level) else
            (case Lexer.directive_of_token tok of
               Some dir =>
                 if level = 0 then scan_directive level dir

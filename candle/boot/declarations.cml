@@ -28,10 +28,10 @@ structure CandleDeclarations = struct
         [t,nr,ds] => bind (check_tokens [(t,TypeT),(nr,NonrecT)])
           (fn _ => Inl (l,"nonrec type definitions are not supported"))
       | [t,ds] => bind (expect_tok t TypeT) (fn _ => bind (ptree_TypeDefs ds) (fn tdefs =>
-          let val (abbrevs,datas) = partition_types (List.rev tdefs)
-          in if abbrevs <> [] andalso datas <> [] then
-            Inl (l,"datatypes and type abbreviations cannot be made mutually recursive")
-          else let val abs = List.map (fn (loc,tvs,nm,ty) => Ast.Dtabbrev (to_locs loc) tvs nm ty) abbrevs
+          let val (abbrevs0,datas0) = partition_types (List.rev tdefs)
+          in bind (if abbrevs0 <> [] andalso datas0 <> [] then expand_group l abbrevs0 datas0
+                   else Inr (abbrevs0,datas0)) (fn (abbrevs,datas) =>
+          let val abs = List.map (fn (loc,tvs,nm,ty) => Ast.Dtabbrev (to_locs loc) tvs nm ty) abbrevs
           in case datas of [] => Inr abs | _ =>
             let val defs = List.map sort_records datas
                 val recs = List.concat (List.map extract_record_defns defs)
@@ -40,8 +40,22 @@ structure CandleDeclarations = struct
             else let val recfuns = List.concat (List.map build_rec_funs recs)
                      val defs = List.map strip_record_fields defs
                      val dt = Ast.Dtype (to_locs l) (List.map (fn (_,tvs,nm,cs) => (tvs,(nm,cs))) defs)
-                 in Inr (dt::(abs @ recfuns)) end end end end))
+                 in Inr (dt::(abs @ recfuns)) end end end) end))
       | _ => Inl (l,"Impossible: nTypeDefinition");
+  (* Syntactic values, which CakeML's value restriction generalises. *)
+  fun is_value e = case e of
+      Ast.Fun _ _ => True | Ast.Lit _ => True | Ast.Ident _ => True
+    | Ast.Con _ es => List.all is_value es
+    | Ast.Tannot x _ => is_value x | Ast.Lannot x _ => is_value x
+    | _ => False;
+  (* OCaml generalises x in let x = let a = v in ... e when v and e are
+     syntactic values; CakeML does so for the equivalent
+     local val a = v in val x = e end, which this gives. *)
+  fun lift_lets locs e acc = case e of
+      Ast.Let (Some a) v rest =>
+        if is_value v then lift_lets locs rest (Ast.Dlet locs (Ast.Pvar a) v :: acc) else None
+    | Ast.Letrec fs rest => lift_lets locs rest (Ast.Dletrec locs fs :: acc)
+    | _ => (case acc of [] => None | _ => if is_value e then Some (List.rev acc,e) else None);
   fun build_dlet l binds = case simultaneous binds of
       ([],_) => build_dlet1 l binds
     | (firsts,rest) => [Ast.Dlocal (build_dlet1 l firsts) (build_dlet1 l rest)]
@@ -51,22 +65,56 @@ structure CandleDeclarations = struct
       Inl (Inl (c,fs),x) => Ast.Dlocal [Ast.Dlet ast_locs (Ast.Pvar " c") x]
         (List.map (fn f => Ast.Dlet ast_locs (Ast.Pvar f)
           (build_record_proj c f (Ast.Ident (Ast.Short " c")))) fs)
-    | Inl (Inr p,x) => Ast.Dlet ast_locs p x
+    | Inl (Inr p,x) => (case lift_lets ast_locs x [] of
+        Some (ds,body) => Ast.Dlocal ds [Ast.Dlet ast_locs p body]
+      | None => Ast.Dlet ast_locs p x)
     | Inr (f,ps,bd) => Ast.Dlet ast_locs (Ast.Pvar f) (build_fun_lam bd ps)) binds end;
+  (* open M scopes over the rest of the enclosing structure without being
+     exported from it; at the top level it is an ordinary declaration. The
+     parser emits Dlocal [Dopen M] [] and fix_opens places the rest. *)
+  fun fix_opens top ds = case ds of [] => []
+    | Ast.Dlocal [Ast.Dopen locs path] [] :: rest =>
+        if top then Ast.Dopen locs path :: fix_opens top rest
+        else [Ast.Dlocal [Ast.Dopen locs path] (fix_opens top rest)]
+    | d :: rest => d :: fix_opens top rest;
+  (* OCaml's let module M = E in e. CakeML has structures only at the top
+     level, so a let module is accepted only in a chain of local lets and let
+     modules forming the whole right side of a top-level let:
+     let p = let d1 in ... let dn in e becomes
+     local d1 ... dn in val p = e end. *)
+  fun let_link pt = case pt of
+      Nd (Inl NELet,_) _ => Some pt
+    | Nd (Inl NELetRec,_) _ => Some pt
+    | Nd _ [a] => let_link a
+    | _ => None;
+  fun has_let_module pt = case let_link pt of
+      Some (Nd _ [_,_,_,_,_,_,_]) => True
+    | Some (Nd _ [_,_,_,e]) => has_let_module e
+    | Some (Nd _ [_,_,_,_,e]) => has_let_module e
+    | _ => False;
   fun ptree_ExprDec l pt = fmap (fn x => [Ast.Dlet (to_locs l) (Ast.Pvar "it") x]) (ptree_Expr NExpr pt);
   fun ptree_ModuleType pt = case pt of Lf (_,l) => Inl (l,"Expected a module-type declaration non-terminal")
     | Nd (n,l) args => if n <> Inl NModuleType then Inl (l,"Expected a module-type declaration non-terminal")
-      else case args of [a] => bind (nterm_of a) (fn nt => case nt of
-          Inl NModTypePath => fmap (fn _ => ()) (ptree_ModTypePath a)
-        | Inl NSigSpec => fmap (fn _ => ()) (ptree_SigSpec a)
-        | _ => Inl (l,"Impossible: nModuleType"))
-      | [lp,t,rp] => bind (check_tokens [(lp,LparT),(rp,RparT)])
-          (fn _ => fmap (fn _ => ()) (ptree_ModuleType t))
-      | _ => Inl (l,"Impossible: nModuleType")
+      else
+        (* A module type and its with type constraints, which are checked
+           as types and discarded with the rest of the signature. *)
+        let fun constraints cs = case cs of [] => Inr ()
+              | w::ty::c::eq::t::rest => bind (check_tokens [(ty,TypeT),(eq,EqualT)])
+                  (fn _ => bind (ptree_Type t) (fn _ => constraints rest))
+              | _ => Inl (l,"Impossible: nModuleType")
+        in case args of
+          (lp as Lf _)::t::rp::cs => bind (check_tokens [(lp,LparT),(rp,RparT)])
+            (fn _ => bind (ptree_ModuleType t) (fn _ => constraints cs))
+        | a::cs => bind (nterm_of a) (fn nt => case nt of
+              Inl NModTypePath => bind (ptree_ModTypePath a) (fn _ => constraints cs)
+            | Inl NSigSpec => bind (ptree_SigSpec a) (fn _ => constraints cs)
+            | _ => Inl (l,"Impossible: nModuleType"))
+        | _ => Inl (l,"Impossible: nModuleType")
+        end
   and ptree_SigSpec pt = case pt of Lf (_,l) => Inl (l,"Expected a signature spec non-terminal")
     | Nd (n,l) args => if n <> Inl NSigSpec then Inl (l,"Expected a signature spec non-terminal")
       else case args of [s,its,e] => bind (check_tokens [(s,SigT),(e,EndT)])
-          (fn _ => fmap (fn _ => ()) (ptree_SigItems its))
+          (fn _ => keeping_records (fn () => fmap (fn _ => ()) (ptree_SigItems its)))
       | [s,e] => check_tokens [(s,SigT),(e,EndT)]
       | _ => Inl (l,"Impossible: nSigSpec")
   and ptree_SigItems pt = case pt of Lf (_,l) => Inl (l,"Expected a signature item list non-terminal")
@@ -107,37 +155,73 @@ structure CandleDeclarations = struct
   fun ptree_Definition pt = case pt of Lf (_,l) => Inl (l,"Expected a top-level definition non-terminal")
     | Nd (n,l) args =>
       let fun err s = Inl (l,s)
-          fun module_result nm mx = case mx of Inl _ => err "Structure assignment is not supported (yet?)"
-            | Inr ds => Inr [Ast.Dmod nm ds]
+          fun module_result nm ds = Inr [Ast.Dmod nm ds]
       in case n of
         Inl NDefinition => (case args of [a] => ptree_Definition a | _ => err "Impossible: nDefinition")
       | Inl NCakeMLPragma => err pragma_error
       | Inl NTopLet => (case args of [lt,bs] => bind (expect_tok lt LetT)
-          (fn _ => fmap (build_dlet l) (ptree_LetBindings bs)) | _ => err "Impossible: nTopLet")
+          (fn _ => ptree_TopLet l bs) | _ => err "Impossible: nTopLet")
       | Inl NTopLetRec => (case args of [lt,rc,bs] => bind (check_tokens [(lt,LetT),(rc,RecT)])
           (fn _ => fmap (fn binds => [Ast.Dletrec (to_locs l) (build_letrec binds)]) (ptree_LetRecBindings bs))
         | _ => err "Impossible: nTopLetRec")
       | Inl NTypeDefinition => ptree_TypeDefinition pt
       | Inl NExcDefinition => fmap (fn d => [d]) (ptree_ExcDefinition pt)
-      | Inl NOpen => err "open-declarations are not supported (yet)"
+      | Inl NOpen => (case args of [ot,p] => bind (expect_tok ot OpenT) (fn _ =>
+          fmap (fn path => (add_open path; [Ast.Dlocal [Ast.Dopen (to_locs l) path] []])) (ptree_ModulePath p))
+        | _ => err "Impossible: nOpen")
+      | Inl NIncludeDef => (case args of [it,e] => bind (expect_tok it IncludeT) (fn _ =>
+          ptree_ModExpr e) | _ => err "Impossible: nIncludeDef")
       | Inl NModuleTypeDef => (case args of [m,t,name,eq,ty] =>
           bind (check_tokens [(m,ModuleT),(t,TypeT),(eq,EqualT)]) (fn _ =>
           bind (ptree_ModTypeName name) (fn _ => fmap (fn _ => []) (ptree_ModuleType ty)))
         | _ => err "Impossible: nModuleTypeDef")
       | Inl NModuleDef => (case args of [m,id,eq,e] =>
           bind (check_tokens [(m,ModuleT),(eq,EqualT)]) (fn _ => bind (ptree_ModuleName id)
-          (fn nm => bind (ptree_ModExpr e) (module_result nm)))
+          (fn nm => bind (in_module nm (fn () => ptree_ModExpr e)) (module_result nm)))
         | [m,id,c,ty,eq,e] => bind (check_tokens [(m,ModuleT),(eq,EqualT),(c,ColonT)]) (fn _ =>
           bind (ptree_ModuleType ty) (fn _ => bind (ptree_ModuleName id)
-          (fn nm => bind (ptree_ModExpr e) (module_result nm))))
+          (fn nm => bind (in_module nm (fn () => ptree_ModExpr e)) (fn ds =>
+            (CandleSupport.warn l ("the signature of module " ^ nm ^
+                     " is not checked, and hides nothing");
+             module_result nm ds)))))
         | _ => err "Impossible: nModuleDef")
       | _ => err "Expected a top-level definition non-terminal" end
+  and ptree_TopLet l bs = case bs of
+      Nd (Inl NLetBindings,_) [Nd (Inl NLetBinding,_) [p,eq,e]] =>
+        if not (has_let_module e) then fmap (build_dlet l) (ptree_LetBindings bs) else
+        bind (expect_tok eq EqualT) (fn _ => bind (ptree_Pattern p) (fn ps =>
+          case ps of
+            [q] => fmap (fn (ds,x) => [Ast.Dlocal ds (build_dlet l [Inl (q,x)])])
+                     (ptree_LetChain e [])
+          | _ => Inl (l,"Or-patterns are not allowed in let (rec) bindings")))
+    | _ => fmap (build_dlet l) (ptree_LetBindings bs)
+  (* The declarations of a chain of local lets and let modules, and its body. *)
+  and ptree_LetChain pt acc = case let_link pt of
+      Some (Nd (_,l) [lt,mt,id,eq,me,it,b]) =>
+        bind (check_tokens [(lt,LetT),(mt,ModuleT),(eq,EqualT),(it,InT)]) (fn _ =>
+        bind (ptree_ModuleName id) (fn nm => bind (in_module nm (fn () => ptree_ModExpr me)) (fn ds =>
+        ptree_LetChain b (Ast.Dmod nm ds :: acc))))
+    | Some (Nd (_,l) [lt,bs,it,b]) =>
+        bind (check_tokens [(lt,LetT),(it,InT)]) (fn _ =>
+        bind (ptree_LetBindings bs) (fn binds =>
+        ptree_LetChain b (List.rev (build_dlet l binds) @ acc)))
+    | Some (Nd (Inl NELet,l) [lt,ot,p,it,b]) =>
+        bind (check_tokens [(lt,LetT),(ot,OpenT),(it,InT)]) (fn _ =>
+        bind (ptree_ModulePath p) (fn path =>
+        ptree_LetChain b (Ast.Dopen (to_locs l) path :: acc)))
+    | Some (Nd (_,l) [lt,rc,bs,it,b]) =>
+        bind (check_tokens [(lt,LetT),(rc,RecT),(it,InT)]) (fn _ =>
+        bind (ptree_LetRecBindings bs) (fn binds =>
+        ptree_LetChain b (Ast.Dletrec (to_locs l) (build_letrec binds) :: acc)))
+    | _ => fmap (fn x => (List.rev acc,x)) (ptree_Expr NExpr pt)
+  (* A module expression as the declarations of a structure: a path P is the
+     structure include P. *)
   and ptree_ModExpr pt = case pt of Lf (_,l) => Inl (l,"Expected a module expression non-terminal")
     | Nd (n,l) args => if n <> Inl NModExpr then Inl (l,"Expected a module expression non-terminal")
-      else case args of [p] => fmap (fn x => Inl x) (ptree_ModulePath p)
-      | [s,e] => bind (check_tokens [(s,StructT),(e,EndT)]) (fn _ => Inr (Inr []))
+      else case args of [p] => fmap (fn path => (add_open path; [Ast.Dopen (to_locs l) path])) (ptree_ModulePath p)
+      | [s,e] => bind (check_tokens [(s,StructT),(e,EndT)]) (fn _ => Inr [])
       | [s,its,e] => bind (check_tokens [(s,StructT),(e,EndT)])
-          (fn _ => fmap (fn ds => Inr ds) (ptree_ModuleItems its))
+          (fn _ => fmap (fix_opens False) (ptree_ModuleItems its))
       | _ => Inl (l,"Impossible: nModExpr")
   and ptree_ModuleItems pt = case pt of Lf (_,l) => Inl (l,"Expected a module item list non-terminal")
     | Nd (n,l) args => if n <> Inl NModuleItems then Inl (l,"Expected a module item list non-terminal")
@@ -166,6 +250,6 @@ structure CandleDeclarations = struct
       | _ => Inl (l,"Expected a top-level expression/definition non-terminal");
   fun ptree_Start pt = case pt of Lf (_,l) => Inl (l,"Expected the start non-terminal")
     | Nd (n,l) args => if n <> Inl NStart then Inl (l,"Expected the start non-terminal")
-      else case args of [] => Inr [] | [its] => ptree_ModuleItems its
+      else case args of [] => Inr [] | [its] => fmap (fix_opens True) (ptree_ModuleItems its)
       | _ => Inl (l,"Impossible: nStart");
 end;

@@ -1,11 +1,17 @@
 (*
   CandleParser.parse, the string entry point of the parser: Ast declarations
-  or a located error, with no I/O or state.
+  with the phrase's located warnings, in order, or a located error. It does
+  no I/O.
 *)
 structure CandleParser = struct
   open CandleLocation;
-  fun parse input = case CandleFrontEnd.parse_tree input of
-      Inl error => Inl error
-    | Inr [pt] => CandleDeclarations.ptree_Start pt
-    | Inr _ => Inl (CandleSupport.unknown_loc,"Impossible: run_parser");
+  fun parse input =
+    (CandleSupport.warnings := [];
+     case CandleFrontEnd.parse_tree input of
+       Inl error => Inl error
+     | Inr [pt] =>
+         (case CandleDeclarations.ptree_Start pt of
+            Inl error => Inl error
+          | Inr decs => Inr (decs, List.rev (!CandleSupport.warnings)))
+     | Inr _ => Inl (CandleSupport.unknown_loc,"Impossible: run_parser"));
 end;

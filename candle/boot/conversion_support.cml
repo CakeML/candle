@@ -40,4 +40,129 @@ structure CandleConversionSupport = struct
     | n::rest => fmap (fn tail => Ast.Long n tail) (path_to_ns l rest);
   fun nterm_of pt = case pt of Lf (_,l) => Inl (l,"nterm_of: Not a parsetree node")
     | Nd (nt,_) _ => Inr nt;
+  (* A type variable in an OCaml annotation is a unification variable, but
+     CakeML rejects type variables in annotations. An annotation only
+     constrains types, so one with a type variable is dropped, with a
+     warning. *)
+  fun has_tyvar t = case t of
+      Ast.Atvar _ => True
+    | Ast.Atfun a b => has_tyvar a orelse has_tyvar b
+    | Ast.Attup ts => List.exists has_tyvar ts
+    | Ast.Atapp ts _ => List.exists has_tyvar ts;
+  fun dropped_annot l t = has_tyvar t andalso
+    (warn l "a type annotation with a type variable is dropped, not checked"; True);
+  fun annot_exp l x t = if dropped_annot l t then x else Ast.Tannot x t;
+  (* Constructors declared with an inline record (C of { ... }). For any
+     other constructor, C { ... } applies C to a plain record. *)
+  val inline_records = Ref ([] : string list);
+  fun add_inline_record c = inline_records := c :: !inline_records;
+  fun is_inline_record c = List.member c (!inline_records);
+  (* The structures enclosing the declaration being converted, outermost
+     first. *)
+  val module_path = Ref ([] : string list);
+  (* A record type r = {...} is a datatype with the one constructor "{r}",
+     whose argument holds the fields in name order; a mutable field holds a
+     ref. record_fields maps each field, latest first, to its type's
+     constructor, the type's fields in name order and its mutable fields,
+     with the structure that declares it. A later record type with a field
+     of the same name shadows the earlier one, as in OCaml. *)
+  val record_fields = Ref ([] : (string * ((string * string list * string list) * string list)) list);
+  (* The structures opened (or included) so far, most recent first, each with
+     the structure it was opened in and the number of record_fields entries
+     declared before it. An open lasts until the end of its structure. *)
+  val opens = Ref ([] : (string list * string list * int) list);
+  fun add_open path =
+    opens := (!module_path, path, List.length (!record_fields)) :: !opens;
+  fun in_module nm f =
+    let val saved = !module_path
+        val saved_opens = !opens
+        val _ = module_path := saved @ [nm]
+        val r = f ()
+        val _ = module_path := saved
+        val _ = opens := saved_opens
+    in r end;
+  (* Named with the path of its structure, so that record types of the same
+     name in different structures, one of them opened, stay distinct. *)
+  fun record_constructor tyname =
+    "{" ^ String.concatWith "." (!module_path @ [tyname]) ^ "}";
+  fun add_record cn fields muts =
+    record_fields := List.map (fn f => (f,((cn,fields,muts),!module_path))) fields @ !record_fields;
+  (* Runs f and then restores the record tables: the types a signature
+     specifies are not declared. *)
+  fun keeping_records f =
+    let val saved = !record_fields
+        val saved_inline = !inline_records
+        val r = f ()
+        val _ = record_fields := saved
+        val _ = inline_records := saved_inline
+    in r end;
+  (* The record type of field f written with module path p, as OCaml scopes
+     it: for a qualified field, the latest one declared in the structure p
+     denotes here; for an unqualified field, the more recent of the latest
+     one declared in the current structure or one enclosing it, and the
+     latest one declared, before the open, in a structure opened in them. A
+     module path q written inside the structures at denotes pre @ q for the
+     longest prefix pre of at with such a record type. None if there is
+     none: OCaml's type-directed choice of a field out of scope is not made.
+     Returned with the module path that reaches its constructor from here: p,
+     or for an unqualified field the declaring structure's path less the
+     part it shares with the current one. Only the record types satisfying
+     keep are considered. *)
+  fun lookup_field_in keep p f =
+    let val n = List.length (!record_fields)
+        (* The latest entry for f satisfying ok, with its position (later
+           entries have larger positions). *)
+        fun latest ok i xs = case xs of
+            [] => None
+          | (g,(r,m))::rest =>
+              if g = f andalso keep r andalso ok m (n - i) then Some ((g,(r,m)), n - i)
+              else latest ok (i + 1) rest
+        fun in_path at q ok =
+          let fun try k = if k < 0 then None else
+                (case latest (fn m => fn pos => m = List.take at k @ q andalso ok pos) 0 (!record_fields) of
+                   Some d => Some d
+                 | None => try (k - 1))
+          in try (List.length at) end
+        fun via_open os = case os of
+            [] => None
+          | (at,q,stamp)::rest =>
+              if List.isPrefix at (!module_path) then
+                (case in_path at q (fn pos => pos <= stamp) of
+                   Some (d,_) => Some (d,stamp)
+                 | None => via_open rest)
+              else via_open rest
+        fun relative m cur = case (m,cur) of
+            (x::m',y::cur') => if x = y then relative m' cur' else m
+          | _ => m
+        fun result (_,(r,m)) = Some (r,case p of [] => relative m (!module_path) | _ => p)
+    in case p of
+        _::_ => (case in_path (!module_path) p (fn _ => True) of
+                   Some (d,_) => result d
+                 | None => None)
+      | [] => (case (latest (fn m => fn _ => List.isPrefix m (!module_path)) 0 (!record_fields),
+                     via_open (!opens)) of
+                 (Some (d,pos), Some (e,stamp)) => if pos > stamp then result d else result e
+               | (Some (d,_), None) => result d
+               | (None, Some (e,_)) => result e
+               | (None, None) => None)
+    end;
+  fun lookup_field p f = lookup_field_in (fn _ => True) p f;
+  (* The record type of the fields r::rs, (p,f) for field f written with
+     module path p, as OCaml takes it: among the record types that declare
+     all the fields, from the first qualified field, or else from the first
+     field (see lookup_field). An error if another qualified field has
+     another type. If no type declares all the fields, the type of that
+     field alone, for the caller to report the fields that do not fit. *)
+  fun lookup_record r rs =
+    let val labels = List.map snd (r::rs)
+        fun keep (_,fields,_) = List.all (fn g => List.member g fields) labels
+        val (p,f) = Option.getOpt (List.find (fn (p,_) => not (List.null p)) (r::rs)) r
+        fun same cn (q,g) = List.null q orelse
+          (case lookup_field_in keep q g of Some ((cn',_,_),_) => cn' = cn | None => False)
+    in case lookup_field_in keep p f of
+        Some ((cn,fields,muts),q) =>
+          if List.all (same cn) (r::rs) then Inr (Some ((cn,fields,muts),q))
+          else Inl "The record fields belong to different types"
+      | None => Inr (lookup_field p f)
+    end;
 end;
