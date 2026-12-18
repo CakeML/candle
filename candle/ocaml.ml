@@ -17,6 +17,9 @@ let ( ** ) x y = Cake.Double.pow x y;;
 let (||) x y = x || y;;
 
 let log x = Cake.Double.ln x;;
+let exp x = Cake.Double.exp x;;
+let sqrt x = Cake.Double.sqrt x;;
+let abs_float x = Cake.Double.abs x;;
 
 (* negint and negfloat come from repl_glue.cml: Candle syntax cannot
    write ~, and CakeML syntax cannot write ~- nor ~-. *)
@@ -125,6 +128,11 @@ let rec pp_app_list f xs =
 let abs x = if x < 0 then -x else x;;
 
 let ignore x = x; ();;
+
+let incr r = r := !r + 1;;
+let decr r = r := !r - 1;;
+let succ n = n + 1;;
+let pred n = n - 1;;
 
 let rec rev_append xs acc =
   match xs with
@@ -357,6 +365,17 @@ module List = struct
     | [], [] -> []
     | x :: xs', y :: ys' -> f x y :: map2 f xs' ys'
     | _ -> invalid_arg "map2: lists must have equal length"
+  let mapi f l = Cake.List.mapi f l
+  let rec fold_left2 f acc l1 l2 =
+    match l1, l2 with
+    | [], [] -> acc
+    | a :: l1', b :: l2' -> fold_left2 f (f acc a b) l1' l2'
+    | _ -> invalid_arg "List.fold_left2"
+  let rec for_all2 p l1 l2 =
+    match l1, l2 with
+    | [], [] -> true
+    | a :: l1', b :: l2' -> p a b && for_all2 p l1' l2'
+    | _ -> invalid_arg "List.for_all2"
   let mem a set = Cake.List.member a set
   let rev xs = Cake.List.rev xs
   let concat xss = Cake.List.concat xss
@@ -366,6 +385,7 @@ module List = struct
         [] -> acc
       | h::t -> aux (h::acc) t in
     aux l2 l1;;
+  let rev_map f l = Cake.List.mapRev f l
   let exists f xs = Cake.List.exists f xs
   let rec compare cmp xs ys =
     match (xs, ys) with
@@ -399,6 +419,10 @@ module String = struct
   let compare x y = Candle.ordering_to_int Cake.String.compare x y
   let escaped s = Cake.String.escape_str s
   let concat sep ss = Cake.String.concatWith sep ss
+  let uppercase_ascii s =
+    let up c = let n = Cake.Char.ord c in
+      if n >= 97 && n <= 122 then Cake.Char.chr (n - 32) else c in
+    Cake.String.implode (Cake.List.map up (Cake.String.explode s))
   (* TODO Painful use of Word64s which are always boxed; prime candidate for
      writing in Pancake that's embedded, once that's possible. At that point,
      it should probably move to CakeML as well. *)
@@ -422,6 +446,25 @@ module Array = struct
   let of_list l = Cake.Array.fromList l
   let map f a =
     Cake.Array.tabulate (Cake.Array.length a) (fun i -> f (Cake.Array.sub a i))
+  let init n f =
+    if n < 0 then raise (Invalid_argument "Array.init")
+    else Cake.Array.tabulate n f
+  let iteri f a = Cake.Array.appi f a
+  let iter f a = Cake.Array.app f a
+  (* The exceptions, and one shared array for rows of length 0, are OCaml
+     5.5.2's. *)
+  let make_matrix n m x =
+    if m < 0 then raise (Invalid_argument "Array.make_matrix")
+    else if n < 0 then raise (Invalid_argument "Array.make")
+    else if m = 0 then make n (Cake.Array.fromList [])
+    else init n (fun _ -> make m x)
+  let for_all p a = Cake.Array.all p a
+  let to_list a = Cake.Array.foldr (fun x l -> x :: l) [] a
+  let blit src sp dst dp len =
+    if len < 0 || sp < 0 || sp > Cake.Array.length src - len
+       || dp < 0 || dp > Cake.Array.length dst - len
+    then raise (Invalid_argument "Array.blit")
+    else Cake.Array.copySlice src sp len dst dp
 end;;
 
 module Printexc = struct
@@ -487,6 +530,178 @@ module Sys = struct
   let time () =
     print_endline "TODO Sys.time (always returns 0)";
     Float.zero;;
+  (* Candle cannot list a directory: every call raises. *)
+  let readdir (d: string) : string array =
+    raise (Sys_error ("Sys.readdir: not available: " ^ d));;
+  (* Candle's runtime always traps Ctrl-C, which raises Interrupt where the
+     running code polls for it. *)
+  let catch_break b =
+    if b then () else failwith "Sys.catch_break false is not supported"
+end;;
+
+(* The contents are the strings added, most recent first, and their total
+   length; contents joins them and keeps the result as the only string. *)
+module Buffer = struct
+  type t = Buffer of string list ref * int ref
+  let create (n: int) = Buffer (ref [], ref 0)
+  let contents (Buffer (ss, _)) =
+    let s = Cake.String.concat (Cake.List.rev !ss) in
+    ss := [s]; s
+  let length (Buffer (_, n)) = !n
+  let clear (Buffer (ss, n)) = ss := []; n := 0
+  let reset b = clear b
+  let add_string (Buffer (ss, n)) s =
+    ss := s :: !ss; n := !n + Cake.String.size s
+  let add_char b c = add_string b (Cake.String.str c)
+end;;
+
+(* The parameters are recorded and returned, but have no effect. The
+   defaults are those of OCaml 5.5.2. compact runs a full collection;
+   CakeML's collector copies, so the heap is compacted. *)
+module Gc = struct
+  type control =
+    { minor_heap_size : int;
+      major_heap_increment : int;
+      space_overhead : int;
+      verbose : int;
+      max_overhead : int;
+      stack_limit : int;
+      allocation_policy : int;
+      window_size : int;
+      custom_major_ratio : int;
+      custom_minor_ratio : int;
+      custom_minor_max_size : int }
+  let _params =
+    ref { minor_heap_size = 262144; major_heap_increment = 0;
+          space_overhead = 120; verbose = 0; max_overhead = 0;
+          stack_limit = 134217728; allocation_policy = 0; window_size = 0;
+          custom_major_ratio = 44; custom_minor_ratio = 100;
+          custom_minor_max_size = 70000 }
+  let get () = !_params
+  let set c = _params := c
+  let compact () = Cake.Runtime.fullGC ()
+end;;
+
+
+
+module Candle = struct
+  include Candle
+
+  (* Operations of OCaml's Map.S over CakeML's Map. A map carries its key
+     order and None is the empty map, so a functor application Map.Make(K)
+     becomes a struct that includes Candle.Map_make and binds
+       type 'a t = (K.t, 'a) Candle.Map_make.map
+       let empty = Candle.Map_make.Map (K.compare, None)
+     Operations on two maps require both to have the same order, as maps from
+     one functor application do. Operations not listed here are not defined. *)
+  module Map_make = struct
+    type ('k, 'a) map = Map of ('k -> 'k -> int) * ('k, 'a) Cake.Map.map option
+
+    let _make cmp t = if Cake.Map.null t then Map (cmp, None) else Map (cmp, Some t)
+    let _tree (Map (cmp, t)) =
+      match t with
+      | Some t -> t
+      | None -> Cake.Map.empty (Candle.int_to_ordering cmp)
+
+    let is_empty (Map (_, t)) = match t with None -> true | Some _ -> false
+    let cardinal (Map (_, t)) = match t with None -> 0 | Some t -> Cake.Map.size t
+    let find_opt x (Map (_, t)) =
+      match t with None -> None | Some t -> Cake.Map.lookup t x
+    let find x m =
+      match find_opt x m with Some d -> d | None -> raise Not_found
+    let mem x (Map (_, t)) =
+      match t with None -> false | Some t -> Cake.Map.member x t
+    let add x data (Map (cmp, _) as m) =
+      match find_opt x m with
+      | Some d when d == data -> m
+      | _ -> Map (cmp, Some (Cake.Map.insert (_tree m) x data))
+    let remove x (Map (cmp, t) as m) =
+      match t with
+      | Some t when Cake.Map.member x t -> _make cmp (Cake.Map.delete t x)
+      | _ -> m
+    let bindings (Map (_, t)) =
+      match t with None -> [] | Some t -> Cake.Map.toAscList t
+    let union f m1 m2 =
+      let merge_in acc (k, v) combine =
+        match find_opt k acc with
+        | None -> add k v acc
+        | Some w ->
+            (match combine k w v with
+             | None -> remove k acc
+             | Some d -> add k d acc) in
+      if cardinal m2 <= cardinal m1 then
+        List.fold_left (fun acc kv -> merge_in acc kv f) m1 (bindings m2)
+      else
+        List.fold_left (fun acc kv -> merge_in acc kv (fun k v1 v2 -> f k v2 v1))
+          m2 (bindings m1)
+    let fold f m acc =
+      List.fold_left (fun acc (k, v) -> f k v acc) acc (bindings m)
+    let filter p (Map (cmp, _) as m) =
+      let m' = fold (fun k v acc -> if p k v then add k v acc else acc) m (Map (cmp, None)) in
+      if cardinal m' = cardinal m then m else m'
+    let map f (Map (cmp, _) as m) =
+      fold (fun k v acc -> add k (f v) acc) m (Map (cmp, None))
+    let exists p (Map (_, t)) =
+      match t with None -> false | Some t -> Cake.Map.exists p t
+    let for_all p (Map (_, t)) =
+      match t with None -> true | Some t -> Cake.Map.all p t
+    let merge f (Map (cmp, _) as m1) m2 =
+      let rec keys l1 l2 =
+        match l1, l2 with
+        | [], l -> List.map fst l
+        | l, [] -> List.map fst l
+        | (k1, _) :: r1, (k2, _) :: r2 ->
+            let c = cmp k1 k2 in
+            if c < 0 then k1 :: keys r1 l2
+            else if c > 0 then k2 :: keys l1 r2
+            else k1 :: keys r1 r2 in
+      List.fold_left (fun acc k ->
+          match f k (find_opt k m1) (find_opt k m2) with
+          | Some d -> add k d acc
+          | None -> acc)
+        (Map (cmp, None)) (keys (bindings m1) (bindings m2))
+  end
+
+  (* Operations of OCaml's Set.S, as Map_make with unit data; a functor
+     application Set.Make(K) becomes a struct that includes Candle.Set_make
+     and binds
+       type t = K.t Candle.Set_make.set
+       let empty = Candle.Set_make.empty_with K.compare
+     Operations on two sets require both to have the same order. choose gives
+     the least element, and compare orders sets lexicographically by their
+     elements in increasing order. Operations not listed here are not
+     defined. *)
+  module Set_make = struct
+    type 'k set = Set of ('k, unit) Map_make.map
+
+    let empty_with cmp = Set (Map_make.Map (cmp, None))
+    let is_empty (Set m) = Map_make.is_empty m
+    let cardinal (Set m) = Map_make.cardinal m
+    let mem x (Set m) = Map_make.mem x m
+    let add x (Set m as s) = if Map_make.mem x m then s else Set (Map_make.add x () m)
+    let remove x (Set m as s) = if Map_make.mem x m then Set (Map_make.remove x m) else s
+    let elements (Set m) = List.map fst (Map_make.bindings m)
+    let fold f s acc = List.fold_left (fun acc x -> f x acc) acc (elements s)
+    let exists p s = List.exists p (elements s)
+    let for_all p s = List.for_all p (elements s)
+    let union (Set m1) (Set m2) = Set (Map_make.union (fun _ _ _ -> Some ()) m1 m2)
+    let filter p (Set m as s) =
+      let m' = Map_make.filter (fun x _ -> p x) m in
+      if m' == m then s else Set m'
+    let inter s1 s2 = filter (fun x -> mem x s2) s1
+    let diff s1 s2 = filter (fun x -> not (mem x s2)) s1
+    let subset s1 s2 = for_all (fun x -> mem x s2) s1
+    let choose s = match elements s with x :: _ -> x | [] -> raise Not_found
+    let compare (Set (Map_make.Map (cmp, _)) as s1) s2 =
+      let rec lex l1 l2 =
+        match l1, l2 with
+        | [], [] -> 0
+        | [], _ -> -1
+        | _, [] -> 1
+        | x :: r1, y :: r2 -> let c = cmp x y in if c <> 0 then c else lex r1 r2 in
+      lex (elements s1) (elements s2)
+    let equal s1 s2 = compare s1 s2 = 0
+  end
 end;;
 
 module Filename = struct
