@@ -119,7 +119,7 @@ let num_of_int i = Int i
 let int_of_num n =
   match n with
   | Int i -> i
-  | Rat r -> Cake.Rat.numerator r / Cake.Rat.denominator r
+  | Rat r -> failwith "integer argument required"
 ;;
 
 let string_of_num n =
@@ -144,7 +144,7 @@ let float_of_num n =
 
 let num_of_string s =
   match Cake.Int.fromString s with
-  | None -> failwith "num_of_string: not an integer"
+  | None -> failwith "num_of_string"
   | Some i -> Int i
 ;;
 
@@ -184,8 +184,11 @@ let ( */) x y =
 let ( */) x y = Candle.num_fix (x */ y);;
 let mul_num = ( */);;
 
+(* A zero divisor fails as OCaml's Num does, with its messages. *)
 let (//) x y =
   match x, y with
+  | Int _, Int 0 -> failwith "create_ratio infinite or undefined rational number"
+  | Rat _, Int 0 -> failwith "inverse_ratio infinite or undefined rational number"
   | Int i, Int j -> Rat (Cake.Rat.(/) (Cake.Rat.fromInt i) (Cake.Rat.fromInt j))
   | Int i, Rat r -> Rat (Cake.Rat.(/) (Cake.Rat.fromInt i) r)
   | Rat r, Int i -> Rat (Cake.Rat.(/) r (Cake.Rat.fromInt i))
@@ -200,11 +203,11 @@ let quo_num x y =
       let q = i / j in
       let r = i mod j in
       Int (if r >= 0 then q else if j > 0 then q - 1 else q + 1)
-  | Int _, Rat _ ->
-      let y = abs_num y in
-      Int (int_of_num (x // y))
   | _ ->
-      Int (int_of_num (x // y))
+      let q = x // y in
+      match q with
+      | Int _ -> q
+      | Rat r -> Int (if sign_num y < 0 then Cake.Rat.ceiling r else Cake.Rat.floor r)
 ;;
 
 let is_integer_num n =
@@ -227,8 +230,10 @@ let power_num b e =
     else if e mod 2 <> 0 then b */ pow b (e - 1)
     else let p = pow b (e / 2) in
            p */ p in
-  let n = int_of_num e in
+  let n = match e with Int i -> i | Rat _ -> invalid_arg "power_num" in
   if n >= 0 then pow b n
+  else if b = Int 0 then
+    failwith "create_normalized_ratio infinite or undefined rational number"
   else (Int 1) // pow b (~- n)
 ;;
 
