@@ -297,8 +297,6 @@ module Candle = struct
   let lazy_from_fun f = Lazy_cell (ref (Lazy_delayed f))
 end;;
 
-exception Assert_failure of (string * int * int);;
-
 module Lazy = struct
   type 'a t = 'a Candle.lazy_t
   exception Undefined
@@ -321,6 +319,13 @@ let pp_exn e =
       Pretty_printer.token "Assert_failure (an assert failed; Candle does not record its location)"
   | Assert_failure (f, l, c) ->
       Pretty_printer.app_block "Assert_failure"
+        [Pretty_printer.tuple [Pretty_printer.pp_string f;
+           Pretty_printer.token (string_of_int l);
+           Pretty_printer.token (string_of_int c)]]
+  | Match_failure ("", 0, 0) ->
+      Pretty_printer.token "Match_failure (no pattern matched; Candle does not record the location)"
+  | Match_failure (f, l, c) ->
+      Pretty_printer.app_block "Match_failure"
         [Pretty_printer.tuple [Pretty_printer.pp_string f;
            Pretty_printer.token (string_of_int l);
            Pretty_printer.token (string_of_int c)]]

@@ -11,6 +11,19 @@ val negint = Int.~;
 val negfloat = Double.~;
 val rat_minus = Rat.~;
 
+(* A refutable match raises Match_failure and assert raises Assert_failure,
+   both Candle's own whatever the program declares under these names, as in
+   OCaml. The parser raises the values in CandleExceptions, which no program
+   can name or shadow: Candle syntax rejects a module name with a capital
+   after its first letter. They are declared before the first parsed
+   declaration. *)
+exception Match_failure (string * int * int);
+exception Assert_failure (string * int * int);
+structure CandleExceptions = struct
+  val match_failure = Match_failure ("",0,0);
+  val assert_failure = Assert_failure ("",0,0);
+end;
+
 (* Candle syntax rejects a module name with a capital after its first letter
    (CandleBoot.parse does not parse), hence the Text_io-style name. *)
 structure Candle_boot = struct

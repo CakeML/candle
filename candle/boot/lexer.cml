@@ -180,6 +180,8 @@ structure CandleLexer = struct
           (case skip_comment (List.drop cs 1) 0 (next_loc 2 loc) of
             None => Some (ErrorS,CandleLocation.Locs loc (next_loc 2 loc),[])
           | Some (rest,loc2) => next_sym rest loc2)
+        else if List.isPrefix [#"[",#"|"] input orelse List.isPrefix [#"|",#"]"] input then
+          Some (OtherS (List.take input 2),CandleLocation.Locs loc (next_loc 1 loc),List.drop cs 1)
         else if Char.contains "()[]{}," c then Some (OtherS [c],CandleLocation.Locs loc loc,cs)
         (* OCaml's lexical rules: ":", "." and ";" begin only the keywords
            ":", "::", ":=", ":>", ".", "..", ";" and ";;"; any other symbol

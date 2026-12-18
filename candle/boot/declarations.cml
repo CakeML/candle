@@ -42,11 +42,13 @@ structure CandleDeclarations = struct
                      val dt = Ast.Dtype (to_locs l) (List.map (fn (_,tvs,nm,cs) => (tvs,(nm,cs))) defs)
                  in Inr (dt::(abs @ recfuns)) end end end) end))
       | _ => Inl (l,"Impossible: nTypeDefinition");
-  (* Syntactic values, which CakeML's value restriction generalises. *)
+  (* Syntactic values, which CakeML's value restriction generalises: CakeML's
+     is_value (semantics/typeSystemScript.sml), case for case. *)
   fun is_value e = case e of
       Ast.Fun _ _ => True | Ast.Lit _ => True | Ast.Ident _ => True
     | Ast.Con _ es => List.all is_value es
     | Ast.Tannot x _ => is_value x | Ast.Lannot x _ => is_value x
+    | Ast.Open _ x => is_value x
     | _ => False;
   (* OCaml generalises x in let x = let a = v in ... e when v and e are
      syntactic values; CakeML does so for the equivalent
@@ -56,18 +58,36 @@ structure CandleDeclarations = struct
         if is_value v then lift_lets locs rest (Ast.Dlet locs (Ast.Pvar a) v :: acc) else None
     | Ast.Letrec fs rest => lift_lets locs rest (Ast.Dletrec locs fs :: acc)
     | _ => (case acc of [] => None | _ => if is_value e then Some (List.rev acc,e) else None);
+  (* let p = x at the top level, as one declaration. Invariants:
+     - x is evaluated once, and Match_failure is raised before any variable
+       of p is bound when the value does not match;
+     - an irrefutable p is bound as CakeML binds it, unchecked;
+     - when x is a syntactic value (after lift_lets), the declaration that
+       binds p has a syntactic value on its right, so CakeML generalises p's
+       variables as OCaml does: x is bound to a hidden name, checked against
+       p in a declaration of its own, and p is bound to the name;
+     - when x is expansive, nothing is generalised, and p is matched in the
+       declaration that evaluates x, so type annotations in p constrain x. *)
+  fun top_let locs p x =
+    let val (ds,body) = case lift_lets locs x [] of Some r => r | None => ([],x)
+        val d = if irrefutable p then Ast.Dlet locs p body
+          else if is_value body then
+            Ast.Dlocal [Ast.Dlet locs (Ast.Pvar " v") body,
+                        Ast.Dlet locs Ast.Pany (pattern_check p " v")]
+              [Ast.Dlet locs p (Ast.Ident (Ast.Short " v"))]
+          else Ast.Dlet locs p (checked_let p body)
+    in case ds of [] => d | _ => Ast.Dlocal ds [d] end;
   fun build_dlet l binds = case simultaneous binds of
       ([],_) => build_dlet1 l binds
     | (firsts,rest) => [Ast.Dlocal (build_dlet1 l firsts) (build_dlet1 l rest)]
   and build_dlet1 l binds =
     let val ast_locs = to_locs l
     in List.map (fn b => case b of
-      Inl (Inl (c,fs),x) => Ast.Dlocal [Ast.Dlet ast_locs (Ast.Pvar " c") x]
+      Inl (Inl (c,fs),x) => Ast.Dlocal
+          [top_let ast_locs (Ast.Pas (Ast.Pcon (Some c) [Ast.Pany]) " c") x]
         (List.map (fn f => Ast.Dlet ast_locs (Ast.Pvar f)
           (build_record_proj c f (Ast.Ident (Ast.Short " c")))) fs)
-    | Inl (Inr p,x) => (case lift_lets ast_locs x [] of
-        Some (ds,body) => Ast.Dlocal ds [Ast.Dlet ast_locs p body]
-      | None => Ast.Dlet ast_locs p x)
+    | Inl (Inr p,x) => top_let ast_locs p x
     | Inr (f,ps,bd) => Ast.Dlet ast_locs (Ast.Pvar f) (build_fun_lam bd ps)) binds end;
   (* open M scopes over the rest of the enclosing structure without being
      exported from it; at the top level it is an ordinary declaration. The
