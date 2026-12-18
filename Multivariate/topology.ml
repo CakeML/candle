@@ -35157,7 +35157,7 @@ let BOREL_MEASURABLE_MAP_EUCLIDEAN_SUBTOPOLOGY = prove
 
 let BOREL_MEASURABLE_MAP_EUCLIDEAN = prove
  (`!(f:real^M->real^N).
-        borel_measurable_map(euclidean,euclidean) f <=>
+        borel_measurable_map(euclidean,euclidean) f <=> 
         f borel_measurable_on (:real^M)`,
   SIMP_TAC[GSYM BOREL_MEASURABLE_MAP_EUCLIDEAN_SUBTOPOLOGY; BOREL_UNIV] THEN
   REWRITE_TAC[SUBTOPOLOGY_UNIV]);;

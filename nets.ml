@@ -28,58 +28,48 @@ type term_label = Vnet                          (* variable (instantiable)   *)
 (* (so it's a direct field, looked up in O(1)); the others are persistent    *)
 (* balanced trees keyed by (string * int) or int with monomorphic            *)
 (* comparators. This gives O(log n) per-edge lookup.                         *)
-(*                                                                           *)
-(* Cake.Map.empty takes a comparator, so using it directly in empty_net      *)
-(* would make empty_net monomorphic under CakeML's value restriction. None   *)
-(* represents an empty map here; the Cake.Map is allocated on first insert.  *)
 (* ------------------------------------------------------------------------- *)
 
-type 'a net =
-  Netnode of
-    'a net option *
-    ((string * int),'a net) map option *
-    ((string * int),'a net) map option *
-    (int,'a net) map option *
-    'a list;;
+module Sikey = struct
+  type t = string * int
+  let compare (s1,i1) (s2,i2) =
+    let c = String.compare s1 s2 in
+    if c <> 0 then c else compare (i1:int) i2
+end;;
 
-let si_compare =
-  Cake.Pair.compare Cake.String.compare Cake.Int.compare;;
+module Intkey = struct
+  type t = int
+  let compare (i1:int) i2 = compare i1 i2
+end;;
+
+module Si_map = Map.Make(Sikey);;
+module I_map = Map.Make(Intkey);;
+
+type 'a netnode_data = {
+  vnet: 'a net option;
+  cnets: 'a net Si_map.t;
+  lcnets: 'a net Si_map.t;
+  lnets: 'a net I_map.t;
+  tips: 'a list;
+}
+and 'a net = Netnode of 'a netnode_data;;
 
 (* ------------------------------------------------------------------------- *)
 (* The empty net.                                                            *)
 (* ------------------------------------------------------------------------- *)
 
-let empty_net = Netnode(None,None,None,None,[]);;
-
-let net_map_lookup k m =
-  match m with
-    None -> None
-  | Some m -> Cake.Map.lookup m k;;
-
-let net_map_update cmp k upd m =
-  match m with
-    None ->
-      Some (Cake.Map.singleton cmp k (upd empty_net))
-  | Some m ->
-      let child0 =
-        match Cake.Map.lookup m k with
-          None -> empty_net
-        | Some child -> child in
-      Some (Cake.Map.insert m k (upd child0));;
-
-let net_map_merge merge m1 m2 =
-  match m1,m2 with
-    None,None -> None
-  | Some _,None -> m1
-  | None,Some _ -> m2
-  | Some m1,Some m2 ->
-      Some (Cake.Map.unionWith (fun n1 n2 -> merge(n1,n2)) m1 m2);;
+let empty_net =
+  Netnode { vnet = None;
+            cnets = Si_map.empty;
+            lcnets = Si_map.empty;
+            lnets = I_map.empty;
+            tips = [] };;
 
 (* ------------------------------------------------------------------------- *)
 (* Insert a new element into a net.                                          *)
 (* ------------------------------------------------------------------------- *)
 
-let enter lconsts (tm,elem) net =
+let enter =
   let label_to_store (lconsts:term list) (tm:term) : term_label * term list =
     let op,args = strip_comb tm in
     if is_const op then Cnet(fst(dest_const op),length args),args
@@ -90,77 +80,110 @@ let enter lconsts (tm,elem) net =
       Lnet(length args),bod'::args
     else if mem op lconsts then Lcnet(fst(dest_var op),length args),args
     else Vnet,[] in
-  let rec net_update (lconsts:term list) elem
-                     (tms:term list) net =
-    let Netnode(vnet,cnets,lcnets,lnets,tips) = net in
+  let canon_eq x y =
+    try compare x y = 0 with Invalid_argument _ -> false
+  and canon_lt x y =
+    try compare x y < 0 with Invalid_argument _ -> false in
+  let rec sinsert x l =
+    if l = [] then [x] else
+    let h = hd l in
+    if canon_eq h x then failwith "sinsert" else
+    if canon_lt x h then x::l else
+    h::(sinsert x (tl l)) in
+  let set_insert x l = try sinsert x l with Failure "sinsert" -> l in
+  let update_si k upd m =
+    let child0 = try Si_map.find k m with Not_found -> empty_net in
+    Si_map.add k (upd child0) m in
+  let update_int k upd m =
+    let child0 = try I_map.find k m with Not_found -> empty_net in
+    I_map.add k (upd child0) m in
+  let rec net_update (lconsts:term list) (elem:'a)
+                     (tms:term list) (net:'a net) : 'a net =
+    let Netnode r = net in
     match tms with
-      [] -> Netnode(vnet,cnets,lcnets,lnets,tips @ [elem])
+      [] -> Netnode { r with tips = set_insert elem r.tips }
     | (tm::rtms) ->
         let label,ntms = label_to_store lconsts tm in
         let upd child = net_update lconsts elem (ntms@rtms) child in
         match (label:term_label) with
           Vnet ->
             let child0 =
-              match vnet with Some c -> c | None -> empty_net in
-            Netnode(Some(upd child0),cnets,lcnets,lnets,tips)
+              match r.vnet with Some c -> c | None -> empty_net in
+            Netnode { r with vnet = Some (upd child0) }
         | Cnet k ->
-            Netnode(vnet,net_map_update si_compare k upd cnets,
-                    lcnets,lnets,tips)
+            Netnode { r with cnets = update_si k upd r.cnets }
         | Lcnet k ->
-            Netnode(vnet,cnets,
-                    net_map_update si_compare k upd lcnets,
-                    lnets,tips)
+            Netnode { r with lcnets = update_si k upd r.lcnets }
         | Lnet k ->
-            Netnode(vnet,cnets,lcnets,
-                    net_map_update Cake.Int.compare k upd lnets,tips) in
-  net_update lconsts elem [tm] net;;
+            Netnode { r with lnets = update_int k upd r.lnets } in
+  fun lconsts (tm,elem) net -> net_update lconsts elem [tm] net;;
 
 (* ------------------------------------------------------------------------- *)
 (* Look up a term in a net and return possible matches.                      *)
 (* ------------------------------------------------------------------------- *)
 
-let lookup tm net =
+let lookup =
   let label_for_lookup (tm:term) : term_label * term list =
     let op,args = strip_comb tm in
     if is_const op then Cnet(fst(dest_const op),length args),args
     else if is_abs op then Lnet(length args),(body op)::args
     else Lcnet(fst(dest_var op),length args),args in
-  let rec follow (tms:term list) net =
-    let Netnode(vnet,cnets,lcnets,lnets,tips) = net in
+  let rec follow (tms:term list) (net:'a net) : 'a list =
+    let Netnode r = net in
     match tms with
-      [] -> tips
+      [] -> r.tips
     | (tm::rtms) ->
         let label,ntms = label_for_lookup tm in
         let collection =
-          let child =
-            match (label:term_label) with
-              Cnet k -> net_map_lookup k cnets
-            | Lcnet k -> net_map_lookup k lcnets
-            | Lnet k -> net_map_lookup k lnets
-            | Vnet -> None in
-          match child with
-            None -> []
-          | Some vchild -> follow (ntms@rtms) vchild in
-        match vnet with
+          match (label:term_label) with
+            Cnet k ->
+              (try follow (ntms@rtms) (Si_map.find k r.cnets)
+               with Not_found -> [])
+          | Lcnet k ->
+              (try follow (ntms@rtms) (Si_map.find k r.lcnets)
+               with Not_found -> [])
+          | Lnet k ->
+              (try follow (ntms@rtms) (I_map.find k r.lnets)
+               with Not_found -> [])
+          | Vnet -> [] in
+        match r.vnet with
           None -> collection
         | Some vchild -> collection @ follow rtms vchild in
-  follow [tm] net;;
+  fun tm net -> follow [tm] net;;
 
 (* ------------------------------------------------------------------------- *)
 (* Function to merge two nets (code from Don Syme's hol-lite).               *)
 (* ------------------------------------------------------------------------- *)
 
-let rec merge_nets (n1,n2) =
-  let Netnode(vnet1,cnets1,lcnets1,lnets1,tips1) = n1
-  and Netnode(vnet2,cnets2,lcnets2,lnets2,tips2) = n2 in
-  let merge_opt a b =
-    match a,b with
-      Some x, Some y -> Some (merge_nets (x,y))
-    | Some _, None -> a
-    | None, _ -> b in
-  Netnode
-    (merge_opt vnet1 vnet2,
-     net_map_merge merge_nets cnets1 cnets2,
-     net_map_merge merge_nets lcnets1 lcnets2,
-     net_map_merge merge_nets lnets1 lnets2,
-     tips1 @ tips2);;
+let merge_nets =
+  let canon_eq x y =
+    try compare x y = 0 with Invalid_argument _ -> false
+  and canon_lt x y =
+    try compare x y < 0 with Invalid_argument _ -> false in
+  let rec set_merge l1 l2 =
+    if l1 = [] then l2
+    else if l2 = [] then l1 else
+    let h1 = hd l1 and t1 = tl l1
+    and h2 = hd l2 and t2 = tl l2 in
+    if canon_eq h1 h2 then h1::(set_merge t1 t2)
+    else if canon_lt h1 h2 then h1::(set_merge t1 l2)
+    else h2::(set_merge l1 t2) in
+  let rec merge_nets (n1,n2) =
+    let Netnode r1 = n1 and Netnode r2 = n2 in
+    let merge_opt a b =
+      match a,b with
+        Some x, Some y -> Some (merge_nets (x,y))
+      | Some _, None -> a
+      | None, _ -> b in
+    let merge_si =
+      Si_map.union (fun _ a b -> Some (merge_nets (a,b))) in
+    let merge_int =
+      I_map.union (fun _ a b -> Some (merge_nets (a,b))) in
+    Netnode {
+      vnet = merge_opt r1.vnet r2.vnet;
+      cnets = merge_si r1.cnets r2.cnets;
+      lcnets = merge_si r1.lcnets r2.lcnets;
+      lnets = merge_int r1.lnets r2.lnets;
+      tips = set_merge r1.tips r2.tips;
+    } in
+  merge_nets;;

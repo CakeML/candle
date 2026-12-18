@@ -52,7 +52,7 @@ module type Compute_sig = sig
 
   type 'a fterm
   type db
-  type transform = Conversion of (term -> thm * db fterm) | Rrules of thm list
+  type transform = private Conversion of (term -> thm * db fterm) | Rrules of thm list
 
   val listItems : compset -> (string * transform list) list
 end;;
@@ -207,18 +207,18 @@ let check_arg_form trm =
  *   that arguments of a variable are immediatly strongly reduced.
  *---------------------------------------------------------------------------*)
 
-type 'a cst_rec = Cst_rec of {
+type 'a cst_rec = {
   head: term;
   args: (term * 'a fterm) list;
   rws: 'a;
   skip: int option
 }
-and 'a clos_rec = Clos_rec of {
+and 'a clos_rec = {
   env: 'a fterm list;
   term: 'a dterm
 }
 and 'a fterm =
-    Fconst of 'a cst_rec
+    Const of 'a cst_rec
   | Neutr
   | Clos of 'a clos_rec
 
@@ -239,7 +239,7 @@ and 'a dterm =
   | Fv
   | Cst of term * ('a * int option) ref
   | App of 'a dterm * 'a dterm list  (* order: outermost ahead *)
-  | Dabs of 'a dterm;;
+  | Abs of 'a dterm;;
 
 (* Invariant: the first arg of App never is an App. *)
 
@@ -257,7 +257,7 @@ let inst_type_dterm = function
     let rec tyi_dt = function
       | Cst (c, dbsk) -> Cst (inst tysub c, dbsk)
       | App (h, l) -> App (tyi_dt h, map tyi_dt l)
-      | Dabs v -> Dabs (tyi_dt v)
+      | Abs v -> Abs (tyi_dt v)
       | v -> v in
     tyi_dt v;;
 
@@ -266,7 +266,7 @@ type action =
     Rewrite of rewrite list
   | Conv of (term -> thm * db fterm)
 
-and try_rec = Try_rec of {
+and try_rec = {
   hcst: term;
   rws: action;
   tail: db
@@ -277,44 +277,36 @@ and db =
   | Try of try_rec
   | Need_arg of db
 
+and rewrite_rec = {
+  cst: term;          (* constant which the rule applies to *)
+  lhs: pattern list;  (* patterns = constant args in lhs of thm *)
+  npv: int;           (* number of distinct pat vars in lhs *)
+  rhs: db dterm;
+  thm: thm            (* thm we use for rewriting *)
+}
+
 and rewrite =
-    Rw of {
-      cst: term;          (* constant which the rule applies to *)
-      lhs: pattern list;  (* patterns = constant args in lhs of thm *)
-      npv: int;           (* number of distinct pat vars in lhs *)
-      rhs: db dterm;
-      thm: thm            (* thm we use for rewriting *)
-    };;
+    Rw of rewrite_rec;;
 
 let rec add_in_db = function
   | (n, cst, act, End_db) ->
-      funpow n (fun a -> Need_arg a) (Try (Try_rec { hcst = cst; rws = act; tail = End_db }))
-  | (0, cst, (Rewrite nrws as act), Try try_rec) ->
-    let Try_rec { hcst; rws; tail } = try_rec in
-    let rw = rws in
-    (match rws with
-     | Rewrite rws ->
-        if cst = hcst then Try (Try_rec { hcst = hcst; rws = Rewrite (nrws @ rws); tail = tail })
-        else Try (Try_rec { hcst = hcst; rws = rw; tail = add_in_db (0, cst, act, tail) })
-     | _ -> Try (Try_rec { hcst = hcst; rws = rws; tail = add_in_db(0, cst, act, tail) }))
-  | (n, cst, act, Try try_rec) ->
-    let Try_rec { hcst; rws; tail } = try_rec in
-    Try (Try_rec { hcst = hcst; rws = rws; tail = add_in_db(n, cst, act, tail) })
+      funpow n (fun a -> Need_arg a) (Try { hcst = cst; rws = act; tail = End_db })
+  | (0, cst, (Rewrite nrws as act), Try { hcst = hcst; rws = Rewrite rws as rw; tail = tail }) ->
+    if cst = hcst then Try { hcst = hcst; rws = Rewrite (nrws @ rws); tail = tail }
+    else Try { hcst = hcst; rws = rw; tail = add_in_db (0, cst, act, tail) }
+  | (n, cst, act, Try { hcst = hcst; rws = rws; tail = tail }) ->
+    Try { hcst = hcst; rws = rws; tail = add_in_db(n, cst, act, tail) }
   | (0, cst, act, db) ->
-    Try (Try_rec { hcst = cst; rws = act; tail = db })
+    Try { hcst = cst; rws = act; tail = db }
   | (n, cst, act, Need_arg tail) ->
     Need_arg (add_in_db(n - 1, cst, act, tail));;
 
-let key_of (Rw {cst; lhs}) =
+let key_of (Rw {cst = cst; lhs = lhs}) =
   let name, _ = dest_const cst in
   (name, length lhs, cst);;
 
 let is_skip = function
-  | (_, Fconst cst_rec) ->
-     let Cst_rec {skip; args} = cst_rec in
-     (match skip with
-      | Some n -> n <= List.length args
-      | None -> false)
+  | (_, Const {skip = Some n; args = args}) -> n <= List.length args
   | _ -> false;;
 
 let partition_skip skip args =
@@ -337,23 +329,21 @@ let partition_skip skip args =
 type compset =
     Rws of (string, (db * int option) ref) Hashtbl.t;;
 
-let empty_rws () = Rws (Hashtbl.create 100 String.hash String.compare);;
+let empty_rws () = Rws (Hashtbl.create 100);;
 
 let assoc_clause (Rws rws) cst =
   try Hashtbl.find rws cst
   with Not_found ->
     let mt = ref (End_db, None) in
-    Hashtbl.replace rws cst mt;
+    Hashtbl.add rws cst mt;
     mt;;
 
 let add_in_db_upd rws (name, arity, hcst) act =
-  let rl = assoc_clause rws name in
-  let (db, sk) = !rl in
+  let { contents = db, sk } as rl = assoc_clause rws name in
   rl := add_in_db (arity, hcst, act, db), sk;;
 
 let set_skip_name (Rws htbl as rws) p sk =
-  let rl = assoc_clause rws p in
-  let (db, _) = !rl in
+  let { contents = db, _ } as rl = assoc_clause rws p in
   rl := db, sk;;
 
 let scrub_const (Rws htbl) c =
@@ -372,7 +362,7 @@ let from_term (rws, env, t) =
     | dt, Ztop -> dt
     | dt, Zrator ((env, arg), c) -> down (env, arg, Zrand(dt, c))
     | dt, Zrand (dr, c) -> up (appl (dr, dt), c)
-    | dt, Zabs (_, c) -> up (Dabs dt, c)
+    | dt, Zabs (_, c) -> up (Abs dt, c)
   in
   down (env, t, Ztop);;
 
@@ -434,16 +424,15 @@ let scrub_thms lthm rws =
 (*---------------------------------------------------------------------------*)
 
 let rws_of (Rws htbl) =
-  let dblist = Hashtbl.fold (fun _ v r -> let (db, _) = !v in db :: r) htbl [] in
+  let dblist = Hashtbl.fold (fun _ {contents = (db, _)} r -> db :: r) htbl [] in
   let rec get_actions db =
     match db with
     | End_db -> []
     | Need_arg db' -> get_actions db'
-    | Try try_rec ->
-      let Try_rec {hcst; rws; tail} = try_rec in
+    | Try {hcst = hcst; rws = rws; tail = tail} ->
       (hcst, rws) :: get_actions tail in
   let actionlist = List.concat (List.map get_actions dblist) in
-  let dest (Rw {thm}) = thm in
+  let dest (Rw {thm = thm}) = thm in
   let dest_action = function
     | hcst, Rewrite rws -> (hcst, map dest rws)
     | hcst, Conv _ -> (hcst, []) in
@@ -463,16 +452,15 @@ type transform =
 (*---------------------------------------------------------------------------*)
 
 let deplist (Rws htbl) =
-  let dblist = Hashtbl.fold (fun s v r -> let (db, _) = !v in (s, db) :: r) htbl [] in
+  let dblist = Hashtbl.fold (fun s {contents = (db, _)} r -> (s, db) :: r) htbl [] in
   let rec get_actions db =
     match db with
     | End_db -> []
     | Need_arg db' -> get_actions db'
-    | Try try_rec ->
-      let Try_rec {hcst; rws; tail} = try_rec in
+    | Try {hcst = hcst; rws = rws; tail = tail} ->
       rws :: get_actions tail in
   let actionlist = List.map (fun (s, db) -> s, get_actions db) dblist in
-  let dest (Rw {thm}) = thm in
+  let dest (Rw {thm = thm}) = thm in
   let dest_action = function
     | Rewrite rws -> Rrules (map dest rws)
     | Conv ecnv -> Conversion ecnv in
@@ -507,7 +495,7 @@ let match_const (bds, tbds) pc c =
 let match_var (bds, tbds) var arg =
   let _ = match bds.(var) with
   | Some (tm, _) -> if aconv tm (fst arg) then () else raise No_match
-  | None -> Array.set bds var (Some arg) in
+  | None -> bds.(var) <- Some arg in
   (bds, tbds);;
 
 (*---------------------------------------------------------------------------
@@ -528,8 +516,7 @@ let rec match_list bds pats args =
 and match_solve bds pat arg =
   match (pat, arg) with
   | Pvar var, arg -> match_var bds var arg
-  | Papp (phead, pargs), (_, Fconst cst_rec) ->
-    let Cst_rec {head; args} = cst_rec in
+  | Papp (phead, pargs), (_, Const {head = head; args = args}) ->
     if length pargs = length args then
       match_list (match_const bds phead head) pargs args
     else
@@ -540,7 +527,7 @@ and match_solve bds pat arg =
  * Try a sequence of rewrite rules. No attempt to factorize patterns!
  *---------------------------------------------------------------------------*)
 
-type 'a rule_inst = Rule_inst of {
+type 'a rule_inst = {
   rule: rewrite;
   inst: (term * 'a fterm) option array * (hol_type * hol_type) list
 };;
@@ -548,10 +535,9 @@ type 'a rule_inst = Rule_inst of {
 let try_rwn ibds lt =
   let rec try_rec = function
     | [] -> raise No_match
-    | rw :: rwn ->
-      let Rw {lhs; npv} = rw in
+    | (Rw {lhs = lhs; npv = npv} as rw) :: rwn ->
       let env = Array.make npv None in
-      try Rule_inst { rule = rw; inst = match_list (env, ibds) lhs lt }
+      try { rule = rw; inst = match_list (env, ibds) lhs lt }
       with No_match -> try_rec rwn
   in
   try_rec;;
@@ -560,23 +546,21 @@ let try_rwn ibds lt =
  * Instantiating the rule according to the output of the matching.
  *---------------------------------------------------------------------------*)
 
-let comb_ct (Cst_rec {head; args; rws; skip}) arg =
-  match rws with
-  | Need_arg tail ->
-    Fconst (Cst_rec { head = head; args = arg :: args; rws = tail; skip = skip })
-  | End_db ->
-    Fconst (Cst_rec { head = head; args = arg :: args; rws = End_db; skip = skip })
-  | Try _ ->
-     raise (Dead_code "comb_ct: yet rules to try");;
+let comb_ct cst arg =
+  match cst with
+  | { head = head; args = args; rws = Need_arg tail; skip = skip } ->
+    Const { head = head; args = arg :: args; rws = tail; skip = skip }
+  | { head = head; args = args; rws = End_db; skip = skip } ->
+    Const { head = head; args = arg :: args; rws = End_db; skip = skip }
+  | { rws = Try _ } ->
+    raise (Dead_code "comb_ct: yet rules to try");;
 
 let mk_clos (env, t) =
   match t with
-  | Cst (hc, v) ->
-     let (db, b) = !v in
-     Fconst (Cst_rec {head = hc; args = []; rws = db; skip = b})
+  | Cst (hc, { contents = (db, b) }) -> Const {head = hc; args = []; rws = db; skip = b}
   | Bv i -> List.nth env i
   | Fv -> Neutr
-  | _ -> Clos (Clos_rec {env = env; term = t});;
+  | _ -> Clos {env = env; term = t};;
 
 (*---------------------------------------------------------------------------
  * It is probably this code that can be improved the most
@@ -586,10 +570,7 @@ let inst_one_var (thm, lv) = function
   | Some (tm, v) -> SPEC tm thm, v :: lv
   | None -> raise (Dead_code "inst_rw");;
 
-let inst_rw (th, monitoring, rule_inst) =
-  let Rule_inst {rule; inst} = rule_inst in
-  let Rw {thm; rhs} = rule in
-  let (bds, tysub) = inst in
+let inst_rw (th, monitoring, {rule = Rw {thm = thm; rhs = rhs}; inst = (bds, tysub)}) =
   let tirhs = inst_type_dterm (tysub, rhs) in
   let tithm = INST_TYPE tysub thm in
   let spec_thm, venv = Array.fold_left inst_one_var (tithm, []) bds in
@@ -603,7 +584,6 @@ let stoppers = ref (None: (term -> bool) option);;
  * Reducing a constant
  *---------------------------------------------------------------------------*)
 
-(* intense record pattern matching
 let rec reduce_cst = function
   | th, {head = head; args = args; rws = Try {hcst = hcst; rws = Rewrite rls; tail = tail}; skip = skip} ->
    (try
@@ -622,31 +602,6 @@ let rec reduce_cst = function
     with _ ->
       reduce_cst (th, {head = head; args = args; rws = tail; skip = skip}))
   | th, cst -> (false, (th, Const cst));;
-*)
-
-let rec reduce_cst (th, cst_rec) =
-  (let Cst_rec {head; args; rws; skip} = cst_rec in
-   match rws with
-   | Try try_rec ->
-      let Try_rec {hcst; rws; tail} = try_rec in
-      (match rws with
-       | Rewrite rls ->
-          (try
-             let () = match !stoppers with None -> () | Some p -> if p head then raise No_match else () in
-             let (_, _, tytheta) = try term_match [] hcst head with _ -> raise No_match in
-             let rule_inst = try_rwn tytheta args rls in
-             let mon = match !monitoring with None -> false | Some f -> f head in
-             let insted = inst_rw (th, mon, rule_inst) in
-             (true, insted)
-           with No_match ->
-             reduce_cst (th, Cst_rec {head = head; args = args; rws = tail; skip = skip}))
-       | Conv fconv ->
-          (try
-             let thm, ft = fconv (rhs_concl th) in
-             (true, (trans_thm th thm, ft))
-           with _ ->
-             reduce_cst (th, Cst_rec {head = head; args = args; rws = tail; skip = skip})))
-   | _ -> (false, (th, Fconst cst_rec)));;
 
 
 (*** computeLib.sml ***)
@@ -691,29 +646,13 @@ let initial_state rws t =
  *   we try to rebuild the thm.
  *---------------------------------------------------------------------------*)
 
-(*
 let rec cbv_wk = function
   | (th, Clos {env = env; term = App (a, args)}), stk ->
     let tha, stka = rev_itlist (push_in_stk (curry mk_clos env)) args (th, stk) in
     cbv_wk ((tha, mk_clos (env, a)), stka)
-  | (th, Clos {env = env; term = Dabs body}), Zrator ((mka, (thb, cl)), s') ->
+  | (th, Clos {env = env; term = Abs body}), Zrator ((mka, (thb, cl)), s') ->
     cbv_wk ((beta_thm (mka th thb), mk_clos (cl :: env, body)), s')
-  | (th, Fconst cargs), stk ->
-    let reduced, clos = reduce_cst (th, cargs) in
-    if reduced then cbv_wk (clos, stk) else cbv_up (clos, stk)
-  | clos, stk -> cbv_up (clos, stk)
-*)
-
-let rec cbv_wk = function
-  | (th, Clos clos_rec), stk ->
-     let Clos_rec {env; term} = clos_rec in
-     (match (term, stk) with
-      | (App (a, args), stk) ->
-         let tha, stka = rev_itlist (push_in_stk (curry mk_clos env)) args (th, stk) in
-         cbv_wk ((tha, mk_clos (env, a)), stka)
-      | (Dabs body, Zrator ((mka, (thb, cl)), s')) ->
-         cbv_wk ((beta_thm (mka th thb), mk_clos (cl :: env, body)), s'))
-  | (th, Fconst cargs), stk ->
+  | (th, Const cargs), stk ->
     let reduced, clos = reduce_cst (th, cargs) in
     if reduced then cbv_wk (clos, stk) else cbv_up (clos, stk)
   | clos, stk -> cbv_up (clos, stk)
@@ -733,7 +672,7 @@ and cbv_up = function
   | hcl, Zrator ((mka, clos), ctx) ->
     let new_state = clos, Zrand ((mka, false, hcl), ctx) in
     if is_skip hcl then cbv_up new_state else cbv_wk new_state
-  | (thb, v), Zrand ((mka, false, (th, Fconst cargs)), stk) ->
+  | (thb, v), Zrand ((mka, false, (th, Const cargs)), stk) ->
     cbv_wk ((mka th thb, comb_ct cargs (rhs_concl thb, v)), stk)
   | (thb, Neutr), Zrand ((mka, false, (th, Neutr)), stk) ->
     cbv_up ((mka th thb, Neutr), stk)
@@ -745,31 +684,13 @@ and cbv_up = function
  * precondition: the closure should be the output of cbv_wk
  *---------------------------------------------------------------------------*)
 
-(*
 let rec strong = function
-  | (th, Clos {env = env; term = Dabs t}), stk ->
+  | (th, Clos {env = env; term = Abs t}), stk ->
     let thb, stk' = push_lam_in_stk (th, stk) in
     strong (cbv_wk ((thb, mk_clos (Neutr :: env, t)), stk'))
   | (_, Clos _), stk ->
     raise (Dead_code "strong")
-  | (th, Fconst {skip = skip; args = args}), stk ->
-    let argssk, argsrd = partition_skip skip args in
-    let th', stk' = rev_itlist (push_skip_stk snd) argssk (th, stk) in
-    let th'', stk'' = rev_itlist (push_in_stk snd) argsrd (th', stk') in
-    strong_up (th'', stk'')
-  | (th, Neutr), stk -> strong_up (th, stk)
-*)
-
-let rec strong = function
-  | (th, Clos clos_rec), stk ->
-     let Clos_rec {env; term} = clos_rec in
-     (match term with
-      | Dabs t ->
-         let thb, stk' = push_lam_in_stk (th, stk) in
-         strong (cbv_wk ((thb, mk_clos (Neutr :: env, t)), stk'))
-     | _ -> raise (Dead_code "strong"))
-  | (th, Fconst cst_rec), stk ->
-    let Cst_rec {skip; args} = cst_rec in
+  | (th, Const {skip = skip; args = args}), stk ->
     let argssk, argsrd = partition_skip skip args in
     let th', stk' = rev_itlist (push_skip_stk snd) argssk (th, stk) in
     let th'', stk'' = rev_itlist (push_in_stk snd) argsrd (th', stk') in
@@ -852,7 +773,7 @@ let basic_compset () =
   let basic_rws = List.filter (fun th ->
     not (mem th lhs_lambda_rules)) basic_rws0 in
   let cs = new_compset (List.map lazyfy_thm basic_rws) in
-  List.iter (fun (_,(pat,the_conv)) ->
+  List.iter (fun _,(pat,the_conv) ->
     let cst,args = strip_comb pat in
     add_conv (cst,length args,the_conv) cs) (basic_convs());
   add_conv (`LET:(A->B)->A->B`,2,let_CONV) cs;

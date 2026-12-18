@@ -67,12 +67,12 @@ let rec butlast l =
 let rec el n l =
   if n = 0 then hd l else el (n - 1) (tl l);;
 
-let rev l =
+let rev =
   let rec rev_append acc l =
     match l with
       [] -> acc
     | h::t -> rev_append (h::acc) t in
-  rev_append [] l;;
+  fun l -> rev_append [] l;;
 
 let rec map2 f l1 l2 =
   match (l1,l2) with
@@ -110,11 +110,6 @@ let rec repeat f x =
 (* ------------------------------------------------------------------------- *)
 
 exception Unchanged;;
-
-let pp_exn e =
-  match e with
-  | Unchanged -> Pretty_printer.token "Unchanged"
-  | _ -> pp_exn e;;
 
 (* ------------------------------------------------------------------------- *)
 (* Various versions of list iteration.                                       *)
@@ -190,7 +185,7 @@ let rec replicate x n =
     if n < 1 then []
     else x::(replicate x (n - 1));;
 
-let rec (--) m n = if m > n then [] else m::((m + 1) -- n);;
+let rec (--) = fun m n -> if m > n then [] else m::((m + 1) -- n);;
 
 (* ------------------------------------------------------------------------- *)
 (* Various useful list operations.                                           *)
@@ -212,10 +207,10 @@ let rec exists p l =
     [] -> false
   | h::t -> p(h) || exists p t;;
 
-let length l =
+let length =
   let rec len k l =
     if l = [] then k else len (k + 1) (tl l) in
-  len 0 l;;
+  fun l -> len 0 l;;
 
 let rec filter p l =
   match l with
@@ -268,7 +263,7 @@ let find_index p =
   ind 0;;
 
 let index x l =
-  match find_index ((=) x) l with
+  match find_index ((=) 0 o compare x) l with
   | Some n -> n
   | None -> failwith "index";;
 
@@ -279,7 +274,7 @@ let index x l =
 let rec mem x lis =
   match lis with
     [] -> false
-  | (h::t) -> x = h || mem x t;;
+  | (h::t) -> compare x h = 0 || mem x t;;
 
 let insert x l =
   if mem x l then l else x::l;;
@@ -302,12 +297,12 @@ let set_eq l1 l2 = subset l1 l2 && subset l2 l1;;
 
 let rec assoc a l =
   match l with
-    (x,y)::t -> if x = a then y else assoc a t
+    (x,y)::t -> if compare x a = 0 then y else assoc a t
   | [] -> failwith "find";;
 
 let rec rev_assoc a l =
   match l with
-    (x,y)::t -> if y = a then x else rev_assoc a t
+    (x,y)::t -> if compare y a = 0 then x else rev_assoc a t
   | [] -> failwith "find";;
 
 (* ------------------------------------------------------------------------- *)
@@ -361,7 +356,7 @@ let rec sort cmp lis =
 let rec uniq l =
   match l with
     x::(y::_ as t) -> let t' = uniq t in
-                      if x = y then t' else
+                      if compare x y = 0 then t' else
                       if t'==t then l else x::t'
  | _ -> l;;
 
@@ -369,7 +364,7 @@ let rec uniq l =
 (* Convert list into set by eliminating duplicates.                          *)
 (* ------------------------------------------------------------------------- *)
 
-let setify (<=) s = uniq (sort (fun x y -> x <= y) s);;
+let setify s = uniq (sort (fun x y -> compare x y <= 0) s);;
 
 (* ------------------------------------------------------------------------- *)
 (* String operations (surely there is a better way...)                       *)
@@ -487,12 +482,12 @@ let time f x =
 let rec assocd a l d =
   match l with
     [] -> d
-  | (x,y)::t -> if x = a then y else assocd a t d;;
+  | (x,y)::t -> if compare x a = 0 then y else assocd a t d;;
 
 let rec rev_assocd a l d =
   match l with
     [] -> d
-  | (x,y)::t -> if y = a then x else rev_assocd a t d;;
+  | (x,y)::t -> if compare y a = 0 then x else rev_assocd a t d;;
 
 (* ------------------------------------------------------------------------- *)
 (* Version of map that avoids rebuilding unchanged subterms.                 *)
@@ -529,9 +524,9 @@ let mergesort ord =
 (* Common measure predicates to use with "sort".                             *)
 (* ------------------------------------------------------------------------- *)
 
-let increasing cmp f x y = cmp (f x) (f y) < 0;;
+let increasing f x y = compare (f x) (f y) < 0;;
 
-let decreasing cmp f x y = cmp (f x) (f y) > 0;;
+let decreasing f x y = compare (f x) (f y) > 0;;
 
 (* ------------------------------------------------------------------------- *)
 (* Polymorphic finite partial functions via Patricia trees.                  *)
@@ -542,61 +537,30 @@ let decreasing cmp f x y = cmp (f x) (f y) > 0;;
 (* Idea due to Diego Olivier Fernandez Pons (OCaml list, 2003/11/10).        *)
 (* ------------------------------------------------------------------------- *)
 
-(*
 type ('a,'b)func =
    Empty
  | Leaf of int * ('a*'b)list
  | Branch of int * int * ('a,'b)func * ('a,'b)func;;
-*)
-
-(* OA:
-     I can't map anything I want into an integer, but I can attach a comparison
-     function to the tree. You loose the canonicity property described above
-     but you'll probably always use the same comparison functions for the same
-     types, anyway, if you need to compare functions.
- *)
-
-type ('a,'b) func = Func of ('a -> 'a -> int) * ('a * 'b) list;;
-
-let pp_func pk pv (Func (cmp, f)) =
-  Pretty_printer.app_block "func"
-    [Pretty_printer.pp_list (fun (k, v) ->
-      Pretty_printer.tuple [pk k; pv v]) f];;
-
-(* Candle addition; used in Examples/sos.ml *)
-let _func_compare cmp (Func (_, f)) (Func (_, g)) = List.compare cmp f g;;
 
 (* ------------------------------------------------------------------------- *)
 (* Undefined function.                                                       *)
 (* ------------------------------------------------------------------------- *)
 
-(*
 let undefined = Empty;;
-*)
-
-let undefined cmp = Func (cmp, []);;
 
 (* ------------------------------------------------------------------------- *)
 (* In case of equality comparison worries, better use this.                  *)
 (* ------------------------------------------------------------------------- *)
 
-(*
 let is_undefined f =
   match f with
     Empty -> true
-  | _ -> false;;
-*)
-
-let is_undefined (Func (_, f)) =
-  match f with
-    [] -> true
   | _ -> false;;
 
 (* ------------------------------------------------------------------------- *)
 (* Operation analagous to "map" for lists.                                   *)
 (* ------------------------------------------------------------------------- *)
 
-(*
 let mapf =
   let rec map_list f l =
     match l with
@@ -608,15 +572,11 @@ let mapf =
     | Leaf(h,l) -> Leaf(h,map_list f l)
     | Branch(p,b,l,r) -> Branch(p,b,mapf f l,mapf f r) in
   mapf;;
-*)
-
-let mapf f (Func (cmp, t)) = Func (cmp, map (I F_F f) t);;
 
 (* ------------------------------------------------------------------------- *)
 (* Operations analogous to "fold" for lists.                                 *)
 (* ------------------------------------------------------------------------- *)
 
-(*
 let foldl =
   let rec foldl_list f a l =
     match l with
@@ -640,44 +600,21 @@ let foldr =
     | Leaf(h,l) -> foldr_list f l a
     | Branch(p,b,l,r) -> foldr f l (foldr f r a) in
   foldr;;
-*)
-
-let rec foldl f a =
-  function [] -> a
-         | (x,y)::xs -> foldl f (f a x y) xs;;
-let foldl f a (Func (_, t)) = foldl f a t;;
-
-let rec foldr f a =
-  function [] -> a
-         | (x,y)::xs -> f x y (foldr f a xs);;
-let foldr f (Func (_, t)) a = foldr f a t;;
 
 (* ------------------------------------------------------------------------- *)
 (* Mapping to sorted-list representation of the graph, domain and range.     *)
 (* ------------------------------------------------------------------------- *)
 
-(*
 let graph f = setify (foldl (fun a x y -> (x,y)::a) [] f);;
 
 let dom f = setify(foldl (fun a x y -> x::a) [] f);;
 
 let ran f = setify(foldl (fun a x y -> y::a) [] f);;
-*)
-
-let graph (Func (cmp, t)) vcmp =
-  setify (fun x y -> Pair.compare cmp vcmp x y <> 1) t;;
-
-let dom (Func (cmp, t)) =
-  setify (fun x y -> cmp x y <> 1) (map fst t);;
-
-let ran (Func (cmp, t)) vcmp =
-  setify (fun x y -> vcmp x y <> 1) (map snd t);;
 
 (* ------------------------------------------------------------------------- *)
 (* Application.                                                              *)
 (* ------------------------------------------------------------------------- *)
 
-(*
 let applyd =
   let rec apply_listd l d x =
     match l with
@@ -693,18 +630,6 @@ let applyd =
                 -> look (if k land b = 0 then l else r)
       | _ -> d x in
     look f;;
- *)
-
-let applyd (Func (cmp, f)) d x' =
-  let rec look t =
-    match t with
-    | [] -> d x'
-    | (x,y)::xs ->
-       let cmpr = cmp x' x in
-       if cmpr < 0 then d x'
-       else if cmpr > 0 then look xs
-       else y in
-  look f;;
 
 let apply f = applyd f (fun x -> failwith "apply");;
 
@@ -716,7 +641,6 @@ let defined f x = try apply f x; true with Failure _ -> false;;
 (* Undefinition.                                                             *)
 (* ------------------------------------------------------------------------- *)
 
-(*
 let undefine =
   let rec undefine_list x l =
     match l with
@@ -747,27 +671,11 @@ let undefine =
             else (match r' with Empty -> l | _ -> Branch(p,b,l,r'))
       | _ -> t in
     und;;
-*)
-
-let rec undefine x' cmp t =
-  match t with
-  | [] -> t
-  | (x,y)::xs ->
-     let cmpr = cmp x' x in
-     if cmpr < 0 then t
-     else if cmpr > 0 then
-       let xs' = undefine x' cmp xs in
-       if xs' == xs then t else (x,y)::xs'
-     else xs;;
-let undefine x' (Func (cmp, t) as f) =
-  let t' = undefine x' cmp t in
-  if t' == t then f else Func (cmp, t');;
 
 (* ------------------------------------------------------------------------- *)
 (* Redefinition and combination.                                             *)
 (* ------------------------------------------------------------------------- *)
 
-(*
 let (|->),combine =
   let newbranch p1 t1 p2 t2 =
     let zp = p1 lxor p2 in
@@ -858,66 +766,30 @@ let (|->),combine =
           else
             newbranch p1 t1 p2 t2 in
   (|->),combine;;
-*)
-
-let (|->) x y (Func (cmp, t)) =
-  let rec ins x y t =
-    match t with
-    | [] -> [(x,y)]
-    | (x',y')::xs ->
-       let cmpr = cmp x x' in
-       if cmpr < 0 then (x,y)::t
-       else if cmpr > 0 then (x',y')::ins x y xs
-       else (x,y)::xs in
-  Func (cmp, ins x y t);;
-
-let combine op z (Func (cmp, t1)) (Func (_, t2)) =
-  let rec combine l1 l2 =
-    match l1, l2 with
-    | [], _ -> l2
-    | _, [] -> l1
-    | (x1,y1)::t1, (x2,y2)::t2 ->
-       let cmpr = cmp x1 x2 in
-       if cmpr < 0 then (x1,y1)::combine t1 l2
-       else if cmpr > 0 then (x2,y2)::combine l1 t2
-       else
-         let y = op y1 y2 in
-         let t = combine t1 t2 in
-         if z y then t else (x1,y)::t in
-  Func (cmp, combine t1 t2);;
 
 (* ------------------------------------------------------------------------- *)
 (* Special case of point function.                                           *)
 (* ------------------------------------------------------------------------- *)
 
-let (|=>) = fun x y cmp -> (x |-> y) (undefined cmp);;
+let (|=>) = fun x y -> (x |-> y) undefined;;
 
 (* ------------------------------------------------------------------------- *)
 (* Grab an arbitrary element.                                                *)
 (* ------------------------------------------------------------------------- *)
 
-(*
 let rec choose t =
   match t with
     Empty -> failwith "choose: completely undefined function"
   | Leaf(h,l) -> hd l
   | Branch(b,p,t1,t2) -> choose t1;;
-*)
-
-let choose (Func (_, t)) =
-  try hd t
-  with Failure _ ->
-    failwith "choose: completely undefined function";;
 
 (* ------------------------------------------------------------------------- *)
 (* Install a trivial printer for the general polymorphic case.               *)
 (* ------------------------------------------------------------------------- *)
 
-(*
 let pp_print_fpf fmt (f:('a,'b)func) = Format.pp_print_string fmt "<func>";;
 
 let print_fpf f = pp_print_fpf Format.std_formatter f;;
-*)
 
 (* ------------------------------------------------------------------------- *)
 (* Set operations parametrized by equality (from Steven Obua).               *)
@@ -982,10 +854,8 @@ let strings_of_file filename =
   (close_in fd; data);;
 
 let string_of_file filename =
-  let fd =
-    try open_in filename
-    with Sys_error _ -> failwith("string_of_file: can't open "^filename) in
-  let data = Text_io.inputAll fd in
+  let fd = open_in_bin filename in
+  let data = really_input_string fd (in_channel_length fd) in
   (close_in fd; data);;
 
 let file_of_string filename s =

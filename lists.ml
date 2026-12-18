@@ -765,7 +765,7 @@ let LENGTH_CONV:conv =
      LENGTH(CONS (h:A) t) + n = LENGTH t + SUC n`,
     REWRITE_TAC[LENGTH; ADD_CLAUSES]) in
   let pths = CONJUNCTS pthc
-  and avars = sort Term.(<) (frees(concl pthc)) in
+  and avars = sort (<) (frees(concl pthc)) in
   fun tm ->
     match tm with
       Comb(Const("LENGTH",_),ltm) when is_list ltm ->
@@ -793,7 +793,7 @@ let EL_CONV:conv =
       (n = SUC m ==> EL n (CONS h t) = EL m t)`,
     SIMP_TAC[EL; HD; TL]) in
   let pths = map UNDISCH_ALL (CONJUNCTS pthc)
-  and avars = sort Term.(<) (frees(concl pthc)) in
+  and avars = sort (<) (frees(concl pthc)) in
   fun tm ->
     match tm with
       Comb(Comb(Const("EL",_),ntm),ltm) when is_list ltm ->
@@ -823,7 +823,7 @@ let REVERSE_CONV:conv =
      APPEND (REVERSE (CONS h t)) l = APPEND (REVERSE t) (CONS h l)`,
     SIMP_TAC[APPEND; APPEND_NIL; REVERSE; GSYM APPEND_ASSOC]) in
   let pths = map UNDISCH_ALL (CONJUNCTS pthc)
-  and avars = sort Term.(<) (frees(concl pthc)) in
+  and avars = sort (<) (frees(concl pthc)) in
   fun tm ->
     match tm with
       Comb(Const("REVERSE",_),ltm) ->
@@ -852,7 +852,7 @@ let LIST_OF_SEQ_CONV:conv =
           APPEND (list_of_seq f m) (CONS (f m) l))`,
     SIMP_TAC[APPEND; APPEND_NIL; list_of_seq; GSYM APPEND_ASSOC]) in
   let pths = map UNDISCH_ALL (CONJUNCTS pthc)
-  and avars = sort Term.(<) (frees(concl pthc)) in
+  and avars = sort (<) (frees(concl pthc)) in
   fun tm ->
     match tm with
       Comb(Comb(Const("list_of_seq",_),ftm),ntm) ->
@@ -996,13 +996,13 @@ let dest_char,mk_char,dest_string,mk_string,CHAR_EQ_CONV,STRING_EQ_CONV =
                 let itm = INST ilist CONS_NEQ_THM in
                 MP itm (CHAR_DISTINCTNESS c1 c2) in
     STRING_DISTINCTNESS in
-  let (CHAR_EQ_CONV : conv) =
+  let CHAR_EQ_CONV : conv =
     fun tm ->
       let c1,c2 = dest_eq tm in
-      if c1 = c2 then EQT_INTRO (REFL c1) else
+      if compare c1 c2 = 0 then EQT_INTRO (REFL c1) else
       CHAR_DISTINCTNESS c1 c2
   and STRING_EQ_CONV tm =
     let ltm,rtm = dest_eq tm in
-    if ltm = rtm then EQT_INTRO (REFL ltm) else
+    if compare ltm rtm = 0 then EQT_INTRO (REFL ltm) else
     STRING_DISTINCTNESS ltm rtm in
   char_of_term,mk_char,dest_string,mk_string,CHAR_EQ_CONV,STRING_EQ_CONV;;

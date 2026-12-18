@@ -961,7 +961,7 @@ let define =
     let fs =
       try map (repeat rator o lhs o snd o strip_forall) cjs
       with Failure _ -> failwith "close_definition_clauses: non-equation" in
-    if length (setify Term.(<) fs) <> 1
+    if length (setify fs) <> 1
     then failwith "close_definition_clauses: defining multiple functions" else
     let f = hd fs in
     if mem f avs then failwith "close_definition_clauses: fn quantified" else

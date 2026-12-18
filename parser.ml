@@ -22,11 +22,6 @@ parse_as_infix (",",(14,"right"));;
 
 exception Noparse;;
 
-let pp_exn e =
-  match e with
-  | Noparse -> Pretty_printer.token "Noparse"
-  | _ -> pp_exn e;;
-
 let (|||) parser1 parser2 input =
   try parser1 input
   with Noparse -> parser2 input;;
@@ -290,7 +285,7 @@ let parse_preterm =
     | Combp(p1,p2) -> union (pfrees p1) (pfrees p2)
     | Absp(p1,p2) -> subtract (pfrees p2) (pfrees p1)
     | Typing(p,_) -> pfrees p in
-  let pdest_eq = function (Combp(Combp(Varp(("="|"<=>"),_),l),r)) -> l,r in
+  let pdest_eq (Combp(Combp(Varp(("="|"<=>"),_),l),r)) = l,r in
   let pmk_let (letbindings,body) =
     let vars,tms = unzip (map pdest_eq letbindings) in
     let _ = warn(not
