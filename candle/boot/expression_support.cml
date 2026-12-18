@@ -30,8 +30,106 @@ structure CandleExpressionSupport = struct
     end;
   fun build_list_exp xs = List.foldr (fn t => fn e =>
       Ast.Con (Some (Ast.Short "::")) [t,e]) (Ast.Con (Some (Ast.Short "[]")) []) xs;
-  fun build_funapp f xs = List.foldl (fn b => fn a => case a of
-      Ast.Ident (Ast.Short "raise") => Ast.Raise b
+  (* A literal printf format: Inl text, or Inr (conversion, precision,
+     (left, zero, width)) for %d %i %s %b %a %! and %f/%.Nf. %d %i %s %b %f
+     and %.Nf may have a literal width and flag - (left-justify, needs a
+     width) or flag 0 (pad with zeros after the sign; with a width, not on %s
+     or %b), as OCaml accepts them; width 0 is no width. None for any other
+     directive, and for @ in a Format format (a pretty-printing
+     indication). *)
+  fun format_items at_special cs txt acc =
+    let fun push () = if txt = [] then acc else Inl (String.implode (List.rev txt))::acc
+        fun digits cs = List.split (fn c => not (Char.isDigit c)) cs
+        fun num ds = Option.getOpt (Int.fromNatString (String.implode ds)) 0
+    in case cs of
+        [] => Some (List.rev (push ()))
+      | #"%" :: #"%" :: r => format_items at_special r (#"%"::txt) acc
+      | #"%"::rest =>
+          let val (fl,r1) = List.split (fn c => c <> #"-" andalso c <> #"0") rest
+              val (wd,r2) = digits r1
+              val left = List.member #"-" fl
+              val zero = List.member #"0" fl
+              val pad = (left,zero,num wd)
+              fun item c p r = format_items at_special r [] (Inr (c,p,pad)::push ())
+          in if left andalso (zero orelse wd = []) then None else
+            case r2 of
+              #"."::r => (case digits r of
+                  (ds,#"f"::r') => if ds = [] then None else item #"f" (num ds) r'
+                | _ => None)
+            | c::r =>
+                if List.member c [#"d",#"i"] then item c 0 r
+                else if c = #"f" then item #"f" 6 r
+                else if List.member c [#"s",#"b"] then
+                  (if zero andalso wd <> [] then None else item c 0 r)
+                else if List.member c [#"a",#"!"] andalso fl = [] andalso wd = [] then item c 0 r
+                else None
+            | [] => None
+          end
+      | #"@"::rest => if at_special then None
+          else format_items at_special rest (#"@"::txt) acc
+      | c::rest => format_items at_special rest (c::txt) acc
+    end;
+  (* printf with a literal format, which OCaml types from the format: a
+     function of the conversions' arguments that writes, or for sprintf
+     returns, the pieces in order (targets in candle/pretty.ml). *)
+  fun lower_printf m f fmt =
+    let fun cnd s = Ast.Ident (Ast.Long "Candle" (Ast.Short s))
+        fun app g x = Ast.App Ast.Opapp [g,x]
+        val unit = Ast.Con None []
+        val dest = if m = "Printf" andalso f = "printf" then Some ("printf_out","printf_stdout",False)
+          else if m = "Printf" andalso f = "eprintf" then Some ("printf_err","printf_stderr",False)
+          else if m = "Printf" andalso f = "sprintf" then Some ("","",False)
+          else if m = "Format" andalso f = "printf" then Some ("format_out","format_std",True)
+          else None
+    in case dest of None => None | Some (out,target,is_format) =>
+      case format_items is_format (String.explode fmt) [] [] of None => None
+      | Some items =>
+        let fun var i = " pf" ^ Int.toString i
+            (* Each item as (string expression or effect, arguments used). *)
+            fun pieces items i = case items of
+                [] => ([],i)
+              | Inl t::r => let val (ps,j) = pieces r i
+                  in (Inl (Ast.Lit (Ast.Strlit t))::ps,j) end
+              | Inr (c,p,(left,zero,w))::r =>
+                  let val v = Ast.Ident (Ast.Short (var i)) in
+                  if c = #"a" then
+                    let val (ps,j) = pieces r (i + 2)
+                        val x = Ast.Ident (Ast.Short (var (i + 1)))
+                    in (Inr (fn tgt => app (app v tgt) x)::ps,j) end
+                  else if c = #"!" then
+                    let val (ps,j) = pieces r i in
+                    (if is_format then Inr (fn _ => app (cnd "format_flush") unit)::ps
+                     else ps,j) end
+                  else
+                    let val (ps,j) = pieces r (i + 1)
+                        val s = if c = #"s" then v
+                          else if c = #"b" then app (cnd "printf_bool") v
+                          else if c = #"f" then app (app (cnd "printf_float") (Ast.Lit (Ast.Intlit p))) v
+                          else app (cnd "printf_int") v
+                        val padded = if w = 0 then s
+                          else app (app (cnd (if left then "printf_rpad"
+                                              else if zero then "printf_zpad"
+                                              else "printf_lpad"))
+                                        (Ast.Lit (Ast.Intlit w))) s
+                    in (Inl padded::ps,j) end
+                  end
+            val (ps,n) = pieces items 0
+            (* The pieces are evaluated in format order, as OCaml does. *)
+            fun piece i = " ps" ^ Int.toString i
+            val body = if f = "sprintf" then
+                List.foldri (fn i => fn p => fn rest => Ast.Let (Some (piece i))
+                    (case p of Inl s => s | Inr g => g unit) rest)
+                  (app (cnd "sprintf_concat") (build_list_exp
+                    (List.genlist (fn i => Ast.Ident (Ast.Short (piece i))) (List.length ps))))
+                  ps
+              else List.foldr (fn p => fn rest => Ast.Let None (case p of
+                    Inl s => app (cnd out) s | Inr g => g (cnd target)) rest) unit ps
+        in Some (List.foldr (fn i => fn b => Ast.Fun (var i) b) body (List.genlist id n)) end
+    end;
+  fun build_funapp f xs = List.foldl (fn b => fn a => case (a,b) of
+      (Ast.Ident (Ast.Short "raise"),_) => Ast.Raise b
+    | (Ast.Ident (Ast.Long m (Ast.Short g)),Ast.Lit (Ast.Strlit s)) =>
+        Option.getOpt (lower_printf m g s) (Ast.App Ast.Opapp [a,b])
     | _ => Ast.App Ast.Opapp [a,b]) f xs;
   fun mk_record_update_name field cons = "{record_update(" ^ cons ^ "." ^ field ^ ")}";
   fun id_map f id = case id of Ast.Long mn vn => Ast.Long mn (id_map f vn)

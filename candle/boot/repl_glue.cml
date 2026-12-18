@@ -461,6 +461,19 @@ structure Lexer = struct
 end; (* struct *)
 
 (* ------------------------------------------------------------------------- *
+ * Redirects: upstream HOL Light files that Candle serves from its own files.
+ * ------------------------------------------------------------------------- *)
+
+structure Redirect = struct
+  val table = [("hol.ml", "candle/hol.ml"), ("fusion.ml", "candle/kernel.ml")];
+  (* The file served for a load of fname, as written in the directive. *)
+  fun resolve fname =
+    case Alist.lookup table fname of
+      Some f => f
+    | None => fname;
+end;
+
+(* ------------------------------------------------------------------------- *
  * CakeML struct: setting up REPL, reading/loading.
  * ------------------------------------------------------------------------- *)
 
@@ -528,6 +541,7 @@ structure Cakeml = struct
         load_file fname;
     fun load pragma fname =
       let
+        val fname = Redirect.resolve fname
         val paths = List.map (fn p => Filename.concat p fname) (!loadPath)
       in
         case List.find isFile paths of
@@ -544,8 +558,8 @@ structure Cakeml = struct
                            | Lexer.D_use => load_use
             in
               case loader fname of
-                None => []
-              | Some ls => ls
+                None => (fname, [])
+              | Some ls => (fname, ls)
             end
       end;
     (* Instantiate lexer *)
@@ -670,9 +684,9 @@ structure Cakeml = struct
           (case next_nonspace () of
            (* OK directive, perform load: *)
              Some (Lexer.T_semis) =>
-               let val lines = load dir fname in
+               let val (path, lines) = load dir fname in
                  if List.null lines then scan level else
-                   (pushLoad fname;
+                   (pushLoad path;
                     userInput := False;
                     scan_lines lines;
                     scan level)

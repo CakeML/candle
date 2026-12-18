@@ -297,6 +297,22 @@ module Pretty = struct
     let apps = Pretty_core.print (!margin) tok in
     App_list.iter Text_io.print apps;;
 
+  (* Outputs what st holds, laid out within margin m, closing any open
+     blocks, and empties it. *)
+  let flush_to out m (Pretty_imp.St qs) =
+    let st = Pretty_imp.St qs in
+    let rec close_all () =
+      match !qs with
+      | _ :: _ :: _ -> Pretty_imp.close_block st; close_all ()
+      | _ -> () in
+    close_all ();
+    match !qs with
+    | [Pretty_imp.Token_queue ([], _, _)] -> ()
+    | _ ->
+        let tok = Pretty_imp.to_token st in
+        qs := [Pretty_imp.tq_empty 0 Pretty_imp.C_block];
+        App_list.iter out (Pretty_core.print m tok);;
+
   let print_with_fmt printer fmt data =
     let st = Pretty_imp.empty () in
     printer st data;
@@ -316,41 +332,104 @@ end;; (* struct *)
 (* OCaml's Format module, implemented with Pretty_imp and Pretty. *)
 
 module Format = struct
-  type formatter = Pretty_imp.state;;
+  (* A formatter holds what has been printed to it but not yet flushed, the
+     function that receives its text when flushed, and its right margin. *)
+  type formatter = Formatter of Pretty_imp.state * (string -> unit) * int ref;;
 
-  let set_margin n =
-    if n < 1 then failwith "set_margin: must be positive";
-    Pretty.margin := n
-  ;;
+  let pp_print_flush (Formatter (st, out, m)) () = Pretty.flush_to out !m st;;
 
-  let pp_print_as = Pretty_imp.print_as;;
-  let pp_print_string = Pretty_imp.print_string;;
-  let pp_print_break = Pretty_imp.print_break;;
-  let pp_print_space fmt () = Pretty_imp.print_space fmt;;
-  let pp_print_newline fmt () = Pretty_imp.print_newline fmt;;
+  (* The formatter for stdout; its margin is Pretty.margin. *)
+  let std_formatter = Formatter (Pretty_imp.empty (), Text_io.print, Pretty.margin);;
 
-  let pp_open_box = Pretty_imp.open_block;;
-  let pp_open_hbox fmt () = Pretty_imp.open_hblock fmt;;
-  let pp_open_vbox = Pretty_imp.open_vblock;;
-  let pp_open_hvbox = Pretty_imp.open_hvblock;;
-  let pp_close_box fmt () = Pretty_imp.close_block fmt;;
+  (* std_formatter writes what it holds whenever no box is open, since Candle's
+     REPL does not flush it after each phrase as OCaml's toplevel does. Text
+     inside a box waits for the box to close, so the box is laid out whole.
+     Other formatters write only when flushed. *)
+  let _settle (Formatter (Pretty_imp.St qs, _, _) as fmt) =
+    if fmt == std_formatter then
+      (match !qs with [_] -> pp_print_flush fmt () | _ -> ())
+    else ();;
+
+  let pp_print_as (Formatter (st, _, _) as fmt) l s =
+    Pretty_imp.print_as st l s; _settle fmt;;
+  let pp_print_string (Formatter (st, _, _) as fmt) s =
+    Pretty_imp.print_string st s; _settle fmt;;
+  let pp_print_break (Formatter (st, _, _) as fmt) l i =
+    Pretty_imp.print_break st l i; _settle fmt;;
+  let pp_print_space (Formatter (st, _, _) as fmt) () =
+    Pretty_imp.print_space st; _settle fmt;;
+  (* As OCaml's: ends the open boxes, writes what the formatter holds, and
+     then a newline. *)
+  let pp_print_newline (Formatter (_, out, _) as fmt) () =
+    pp_print_flush fmt (); out "\n";;
+  let pp_print_cut fmt () = pp_print_break fmt 0 0;;
+  let pp_print_char fmt c = pp_print_string fmt (String.make 1 c);;
+  let pp_print_int fmt n = pp_print_string fmt (string_of_int n);;
+
+  let pp_open_box (Formatter (st, _, _)) i = Pretty_imp.open_block st i;;
+  let pp_open_hbox (Formatter (st, _, _)) () = Pretty_imp.open_hblock st;;
+  let pp_open_vbox (Formatter (st, _, _)) i = Pretty_imp.open_vblock st i;;
+  let pp_open_hvbox (Formatter (st, _, _)) i = Pretty_imp.open_hvblock st i;;
+  let pp_close_box (Formatter (st, _, _) as fmt) () =
+    Pretty_imp.close_block st; _settle fmt;;
 
   let pp_get_max_boxes (fmt:formatter) () = ~-1;;  (* TODO stub *)
   let pp_set_max_boxes (fmt:formatter) (i:int) = ();;  (* TODO stub *)
   let set_max_boxes (i:int) = ();;  (* TODO stub *)
 
-  (* Functions that print to stdout: *)
+  (* As OCaml 5.5.2 does: a margin below 1 is ignored and one above
+     1000000009 is set to 1000000009. *)
+  let pp_set_margin (Formatter (_, _, m)) n =
+    if n < 1 then () else m := (if n > 1000000009 then 1000000009 else n);;
+  let pp_get_margin (Formatter (_, _, m)) () = !m;;
+  let set_margin n = pp_set_margin std_formatter n;;
+  let get_margin () = pp_get_margin std_formatter ();;
 
-  let print_string = Pretty.print_stdout pp_print_string;;
-  let print_break l i =
-    Pretty.print_stdout (fun s (l,i) -> pp_print_break s l i) (l, i);;
-  let print_space () = Pretty.print_stdout pp_print_space ();;
-  let print_newline () = Pretty.print_stdout pp_print_newline ();;
-  let print_flush () = ();; (* TODO? stub *)
+  (* A formatter whose flushed text is added to b, with OCaml's default
+     margin of 78. *)
+  let formatter_of_buffer b =
+    Formatter (Pretty_imp.empty (), Buffer.add_string b, ref 78);;
 
-  let open_box = Pretty.print_stdout pp_open_box;;
-  let open_hbox () = Pretty.print_stdout pp_open_hbox ();;
-  let open_vbox = Pretty.print_stdout pp_open_vbox;;
-  let open_hvbox = Pretty.print_stdout pp_open_hvbox;;
-  let close_box () = Pretty.print_stdout pp_close_box ();;
+  (* Functions that print to std_formatter. *)
+  let print_string s = pp_print_string std_formatter s;;
+  let print_break l i = pp_print_break std_formatter l i;;
+  let print_space () = pp_print_space std_formatter ();;
+  let print_newline () = pp_print_newline std_formatter ();;
+  let print_flush () = pp_print_flush std_formatter ();;
+
+  let open_box i = pp_open_box std_formatter i;;
+  let open_hbox () = pp_open_hbox std_formatter ();;
+  let open_vbox i = pp_open_vbox std_formatter i;;
+  let open_hvbox i = pp_open_hvbox std_formatter i;;
+  let close_box () = pp_close_box std_formatter ();;
+end;;
+
+(* Targets of candle/boot's lowering of Printf.printf, Printf.eprintf,
+   Printf.sprintf and Format.printf applied to a literal format: each
+   conversion becomes a string, padded to its width if it has one, written in
+   order by the function for the destination. Candle's text output is
+   unbuffered, so %! with Printf does nothing. *)
+module Candle = struct
+  include Candle
+  let printf_int n = string_of_int n
+  let printf_bool b = if b then "true" else "false"
+  let printf_float p x = format_fixed p x
+  (* A width w: spaces before (lpad) or after (rpad, flag -) the conversion,
+     or zeros after its sign (zpad, flag 0), up to w characters. *)
+  let printf_fill w s c =
+    let n = String.length s in if n >= w then "" else String.make (w - n) c
+  let printf_lpad w s = printf_fill w s ' ' ^ s
+  let printf_rpad w s = s ^ printf_fill w s ' '
+  let printf_zpad w s =
+    if String.length s > 0 && String.get s 0 = '-' then
+      "-" ^ printf_fill w s '0' ^ String.sub s 1 (String.length s - 1)
+    else printf_fill w s '0' ^ s
+  let printf_out s = Text_io.print s
+  let printf_err s = Text_io.print_err s
+  let printf_stdout = Text_io.stdOut
+  let printf_stderr = Text_io.stdErr
+  let format_out s = Format.print_string s
+  let format_flush () = Format.print_flush ()
+  let format_std = Format.std_formatter
+  let sprintf_concat ss = Cake.String.concat ss
 end;;

@@ -7,10 +7,13 @@ Inline the load directives of an .ml file, recursively.
 Mirrors the semantics of Candle's REPL (candle/boot/repl_glue.cml):
   needs "f";;   inlined only the first time f is loaded
   loads "f";;   always inlined (and marks f as loaded)
+  loadt "f";;   as loads
   #use "f";;    always inlined (does not mark f as loaded)
 hol.ml is always inlined first, sharing the loaded set with INPUT.
-Paths are resolved relative to the repository root. Directives inside
-comments or strings are ignored.
+Paths are resolved relative to the repository root, after the REPL's
+redirects (REDIRECTS). Directives inside comments or strings are ignored.
+As in the REPL, a #install_printer or #remove_printer phrase is dropped, and
+the end of an inlined file ends its last phrase.
 
 Quotations `q` (outside comments and strings) are expanded to (e), where e is
 the text quotexpander (candle/boot/repl_glue.cml) gives for q, as the REPL's
@@ -28,8 +31,13 @@ from pathlib import Path
 # <root>/candle/inline_loads.py
 CANDLE_ROOT = Path(__file__).resolve().parent.parent
 
-DIRECTIVE = re.compile(r'(needs|loads|#use)\s*"([^"]*)"\s*;;')
+DIRECTIVE = re.compile(r'(needs|loads|loadt|#use)\s*"([^"]*)"\s*;;')
+PRINTER = re.compile(r'#(install|remove)_printer\b')
 IDENT_CHAR = re.compile(r'[A-Za-z0-9_\']')
+
+# Structure Redirect in candle/boot/repl_glue.cml: the file served for a load
+# of each upstream file, as written in the directive.
+REDIRECTS = {'hol.ml': 'candle/hol.ml', 'fusion.ml': 'candle/kernel.ml'}
 
 
 def escaped(s):
@@ -53,11 +61,28 @@ def quotexpander(s):
 
 def directives(text):
     """Yield (start, end, kind, arg) for each directive outside comments/strings:
-    kind is needs, loads or #use with arg the file name, or quote with arg the
-    quotation's text."""
+    kind is needs, loads, loadt or #use with arg the file name, quote with arg
+    the quotation's text, or printer for a #install_printer or
+    #remove_printer phrase (to its ;;) that starts a phrase. Last, yield
+    (n, n, 'eof', open) with n the length of text and open whether its last
+    phrase has content and no ;; (comments and white space are no content)."""
     i, n, depth = 0, len(text), 0
+    content = False
     while i < n:
         c = text[i]
+        if depth == 0 and not text.startswith('(*', i) and not c.isspace():
+            if text.startswith(';;', i):
+                content = False
+                i += 2
+                continue
+            if c == '#' and not content and PRINTER.match(text, i):
+                j = text.find(';;', i)
+                end = n if j == -1 else j + 2
+                yield i, end, 'printer', None
+                i = end
+                continue
+            if not (c in 'nl#' and DIRECTIVE.match(text, i)):
+                content = True
         if text.startswith('(*', i):
             depth += 1
             i += 2
@@ -96,6 +121,7 @@ def directives(text):
                 i += 1
         else:
             i += 1
+    yield n, n, 'eof', content
 
 
 class Inliner:
@@ -104,6 +130,7 @@ class Inliner:
         self.loaded = set()
 
     def resolve(self, fname, origin):
+        fname = REDIRECTS.get(fname, fname)
         path = os.path.normpath(os.path.join(self.root, fname))
         if not os.path.isfile(path):
             sys.exit('error: no such file: %s (loaded from %s)' % (fname, origin))
@@ -118,6 +145,12 @@ class Inliner:
             pos = end
             if kind == 'quote':
                 out.write('(' + quotexpander(arg) + ')')
+                continue
+            if kind == 'printer':
+                continue
+            if kind == 'eof':
+                if arg:
+                    out.write('\n;;')
                 continue
             target = self.resolve(arg, path)
             if kind == 'needs' and target in self.loaded:
@@ -144,7 +177,7 @@ def main():
     try:
         # Like a regression test session: hol.ml is loaded first.
         out.write('(* inlined: hol.ml *)\n')
-        inliner.inline(str(CANDLE_ROOT / 'hol.ml'), out)
+        inliner.inline(inliner.resolve('hol.ml', 'the command line'), out)
         out.write('\n(* end: hol.ml *)\n')
         inliner.inline(args.input, out)
     finally:

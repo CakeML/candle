@@ -42,7 +42,6 @@ INFIX_NAMES = {
 MODULE_TYPES = {
     'Rat': [([], 'rat')],
     'Double': [([], 'double')],
-    'Hashtable': [(['a', 'b'], 'hashtable')],
     'Map': [(['a', 'b'], 'map')]
 }
 

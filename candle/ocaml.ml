@@ -7,8 +7,10 @@ let (!=) x y = not (Cake.Runtime.ptrEq x y);;
 
 let ref x = Ref x;;
 
-let (/) x y = Cake.Int.quot x y;;
-let (mod) x y = Cake.Int.rem x y;;
+exception Division_by_zero;;
+
+let (/) x y = if y = 0 then raise Division_by_zero else Cake.Int.quot x y;;
+let (mod) x y = if y = 0 then raise Division_by_zero else Cake.Int.rem x y;;
 let (-.) x y = Cake.Double.(-) x y;;
 let (+.) x y = Cake.Double.(+) x y;;
 let ( *.) x y = Cake.Double.( * ) x y;;
@@ -52,6 +54,7 @@ let pp_exn e =
      Pretty_printer.app_block "Invalid_argument" [Pretty_printer.pp_string s]
   | End_of_file -> Pretty_printer.token "End_of_file"
   | Not_found -> Pretty_printer.token "Not_found"
+  | Division_by_zero -> Pretty_printer.token "Division_by_zero"
   | _ -> Pretty_printer.token "<exn>";;
 
 (* Some conversions in OCaml style: *)
@@ -158,9 +161,22 @@ let concat_map f =
 
 let invalid_arg s = raise (Invalid_argument s);;
 
-let open_in name = try Text_io.openIn name
-  with Text_io.Bad_file_name -> raise (Sys_error ("open_in " ^ name))
+(* An input channel is a stream, the number of bytes the channel has
+   delivered, once in_channel_length has read the rest of the stream that
+   rest with the number of its bytes delivered so far, and whether the
+   channel is closed. Reads take from the rest when there is one, else from
+   the stream; on a closed channel they raise Sys_error, as OCaml's do. *)
+type in_channel =
+  In_channel of Text_io.instream * int ref * (string * int ref) option ref
+                * bool ref;;
+
+let open_in name =
+  try In_channel (Text_io.openIn name, ref 0, ref None, ref false)
+  with Text_io.Bad_file_name ->
+    raise (Sys_error (name ^ ": No such file or directory"))
 ;;
+
+let open_in_bin = open_in;;
 
 let open_out name = Text_io.openOut name;;
 
@@ -170,14 +186,73 @@ let output_char oc c = Text_io.output1 oc c;;
 
 let output_string oc s = Text_io.output oc s;;
 
-let close_in fd = Text_io.closeIn fd;;
+let close_in (In_channel (s, _, rest, closed)) =
+  if !closed then () else (closed := true; rest := None; Text_io.closeIn s);;
 
 let close_out fd = Text_io.closeOut fd;;
 
-let input_line fd =
-  match Text_io.inputLine fd with
-  | Some l -> l
+let input_char (In_channel (s, count, rest, closed)) =
+  if !closed then raise (Sys_error "Bad file descriptor") else
+  match !rest with
+  | Some (r, used) ->
+      if !used >= Cake.String.size r then raise End_of_file
+      else (let c = Cake.String.sub r !used in
+            used := !used + 1; count := !count + 1; c)
+  | None ->
+      (match Text_io.input1 s with
+       | Some c -> count := !count + 1; c
+       | None -> raise End_of_file)
+;;
+
+(* The next line, without its newline; the last line of the input may have
+   none. *)
+let input_line ic =
+  let rec go acc =
+    match (try Some (input_char ic) with End_of_file -> None) with
+    | None -> if acc = [] then raise End_of_file else acc
+    | Some '\n' -> acc
+    | Some c -> go (c :: acc) in
+  let started = (try Some (input_char ic) with End_of_file -> None) in
+  match started with
   | None -> raise End_of_file
+  | Some '\n' -> ""
+  | Some c -> Cake.String.implode (Cake.List.rev (go [c]))
+;;
+
+(* The size of the input: the bytes delivered and the rest, which is read
+   from the stream into the channel at the first call. Unlike OCaml's, which
+   asks the file system, this takes time and space in the unread input. *)
+let in_channel_length (In_channel (s, count, rest, closed)) =
+  if !closed then raise (Sys_error "Bad file descriptor") else
+  match !rest with
+  | Some (r, used) -> !count + (Cake.String.size r - !used)
+  | None ->
+      let r = Text_io.inputAll s in
+      rest := Some (r, ref 0);
+      !count + Cake.String.size r
+;;
+
+let really_input_string (In_channel (s, count, rest, closed)) n =
+  if n < 0 then invalid_arg "really_input_string" else
+  if !closed then raise (Sys_error "Bad file descriptor") else
+  match !rest with
+  | Some (r, used) ->
+      let size = Cake.String.size r in
+      if !used + n > size then
+        (count := !count + (size - !used); used := size; raise End_of_file)
+      else (let x = Cake.String.substring r !used n in
+            used := !used + n; count := !count + n; x)
+  | None ->
+      let buf = Cake.Word8_array.array n (Cake.Word8.fromInt 0) in
+      let rec fill off =
+        if off >= n then ()
+        else
+          let k = Text_io.input s buf off (n - off) in
+          if k = 0 then (count := !count + off; raise End_of_file)
+          else fill (off + k) in
+      fill 0;
+      count := !count + n;
+      Cake.Word8_array.substring buf 0 n
 ;;
 
 (* There isn't really a maximal integer since we have bignums. *)
@@ -357,7 +432,9 @@ module List = struct
     | (k, _) :: rest -> k = key || mem_assoc key rest
   let filter f l = Cake.List.filter f l
   let partition f l = Cake.List.partition f l
-  let sort cmp xs = Cake.List.sort (fun x y -> cmp x y < 0) xs
+  let sort cmp xs = Cake.List.sort (fun x y -> cmp x y <= 0) xs
+  let stable_sort cmp xs = sort cmp xs
+  let fast_sort cmp xs = sort cmp xs
   let length xs = Cake.List.length xs
   let map f xs = Cake.List.map f xs
   let rec map2 f xs ys =
@@ -496,22 +573,46 @@ module Random = struct
     else bits () mod bound;;
 end;;
 
+(* A map ordered by compare from each key to its bindings, most recent
+   first, and the number of bindings. A key may be any value except a
+   reference, an array, a Bytes, an exception, a function, the float -0.0 or
+   nan, or a value containing one. Iteration order is compare's, not
+   OCaml's. Hashtbl.hash is not defined. *)
 module Hashtbl = struct
-  type ('a, 'b) t = ('a, 'b) Cake.Hashtable.hashtable
-  (* Note that we additionally need to pass in hash and order to create *)
-  let create size hash order =
-    Cake.Hashtable.empty size hash (Candle.int_to_ordering order)
-  let find tbl x =
-    match Cake.Hashtable.lookup tbl x with
-    | None -> raise Not_found
-    | Some y -> y
-  let replace tbl x y = Cake.Hashtable.insert tbl x y
-  let remove tbl x = Cake.Hashtable.delete tbl x
-  let fold f tbl init =
-    Cake.List.foldl (fun (x,y) acc -> f x y acc) init (Cake.Hashtable.toAscList tbl)
+  type ('a, 'b) t = Hashtbl of ('a, 'b list) Cake.Map.map ref * int ref
+  let _empty () = Cake.Map.empty (Candle.int_to_ordering compare)
+  let create (n: int) = Hashtbl (ref (_empty ()), ref 0)
+  let clear (Hashtbl (m, n)) = m := _empty (); n := 0
+  let reset tbl = clear tbl
+  let copy (Hashtbl (m, n)) = Hashtbl (ref !m, ref !n)
+  let find_all (Hashtbl (m, _)) k =
+    match Cake.Map.lookup !m k with None -> [] | Some vs -> vs
+  let find tbl k =
+    match find_all tbl k with [] -> raise Not_found | v :: _ -> v
+  let find_opt tbl k =
+    match find_all tbl k with [] -> None | v :: _ -> Some v
+  let mem (Hashtbl (m, _)) k = Cake.Map.member k !m
+  let add (Hashtbl (m, n) as tbl) k v =
+    m := Cake.Map.insert !m k (v :: find_all tbl k); n := !n + 1
+  let replace (Hashtbl (m, n) as tbl) k v =
+    match find_all tbl k with
+    | [] -> m := Cake.Map.insert !m k [v]; n := !n + 1
+    | _ :: rest -> m := Cake.Map.insert !m k (v :: rest)
+  let remove (Hashtbl (m, n) as tbl) k =
+    match find_all tbl k with
+    | [] -> ()
+    | [_] -> m := Cake.Map.delete !m k; n := !n - 1
+    | _ :: rest -> m := Cake.Map.insert !m k rest; n := !n - 1
+  let fold f (Hashtbl (m, _)) init =
+    Cake.Map.foldrWithKey
+      (fun k vs acc -> Cake.List.foldl (fun v a -> f k v a) acc vs) init !m
+  let iter f tbl = fold (fun k v () -> f k v) tbl ()
+  let length (Hashtbl (_, n)) = !n
 end;;
 
 module Sys = struct
+  (* Candle cannot delete a file: every call does nothing and leaves the file
+     in place. *)
   let remove (s: string) = print "TODO Sys.remove (noop)\n"
   let command (s: string) =
     let slen = String.length s in
@@ -527,9 +628,8 @@ module Sys = struct
       then raise (Sys_error "Sys.command: no termination status for child")
       else () in
     Cake.Word8.toInt (Bytes.get bytes 1);;
-  let time () =
-    print_endline "TODO Sys.time (always returns 0)";
-    Float.zero;;
+  (* Candle has no clock: every call raises. *)
+  let time () : float = raise (Sys_error "Sys.time: not available");;
   (* Candle cannot list a directory: every call raises. *)
   let readdir (d: string) : string array =
     raise (Sys_error ("Sys.readdir: not available: " ^ d));;
@@ -583,6 +683,19 @@ module Gc = struct
 end;;
 
 
+
+(* The polymorphic comparisons, from compare, CakeML's primitive comparison.
+   Its order agrees with OCaml's on int, string, char, bool and unit, on
+   tuples, lists and options of these, and on datatypes built from these
+   (without record arguments); hol_type, term and thm qualify. It differs on
+   floats and nums. Each right-hand side uses the integer comparison it
+   replaces. *)
+let (<) x y = compare x y < 0;;
+let (<=) x y = compare x y <= 0;;
+let (>) x y = compare x y > 0;;
+let (>=) x y = compare x y >= 0;;
+let min x y = if x <= y then x else y;;
+let max x y = if x >= y then x else y;;
 
 module Candle = struct
   include Candle
@@ -704,21 +817,69 @@ module Candle = struct
   end
 end;;
 
-module Filename = struct
-  let get_temp_dir_name () =
-    print_endline "TODO Filename.get_temp_dir_name (always returns /tmp/)";
-    "/tmp/"
-  let temp_file prefix suffix =
-    print_endline "TODO Filename.temp_file (just concats temp dir, prefix, suffix)";
-    get_temp_dir_name () ^ prefix ^ suffix
+module Candle = struct
+  include Candle
 
-  (* Taken from OCaml stdlib/filename.ml. Licensed under LGPL.
-     Where applicable, takes the Unix variants of definitions. *)
-  let dir_sep = "/"
-  let is_dir_sep s i = s.[i] = '/'
-  let concat dirname filename =
-    let l = String.length dirname in
-    if l = 0 || is_dir_sep dirname (l-1)
-    then dirname ^ filename
-    else dirname ^ dir_sep ^ filename
+  (* Whether the file s can be opened for reading. *)
+  let file_readable s =
+    try close_in (open_in s); true with Sys_error _ -> false
+
+  (* The names Filename.temp_file tries, from a state of its own, apart from
+     Random's. The state is not seeded, so every process tries the same
+     names in the same order. *)
+  let temp_name_state = ref 0
+  let next_temp_name prefix suffix =
+    temp_name_state := (!temp_name_state * 1103515245 + 12345) mod 2147483648;
+    let digit d = Cake.String.str (Cake.String.sub "0123456789abcdef" d) in
+    let rec hex k n acc =
+      if k = 0 then acc else hex (k - 1) (n / 16) (digit (n mod 16) ^ acc) in
+    prefix ^ hex 6 (!temp_name_state / 128) "" ^ suffix
+
+  (* x with p digits after the point, as printf's %.pf: the exact binary
+     value of x, rounded to nearest with ties to even. *)
+  let format_fixed p x =
+    let w = Cake.Double.toWord x in
+    let bits k n = Cake.Word64.toInt (Cake.Word64.andb
+      (Cake.Word64.(>>) w (Cake.Word64.fromInt k)) (Cake.Word64.fromInt n)) in
+    let neg = bits 63 1 = 1 and e = bits 52 2047
+    and f = bits 0 4503599627370495 in
+    if e = 2047 then (if neg then "-" else "") ^ (if f <> 0 then "nan" else "inf")
+    else
+      let rec pow b k = if k = 0 then 1 else b * pow b (k - 1) in
+      let m = if e = 0 then f else f + 4503599627370496 in
+      let ex = (if e = 0 then 1 else e) - 1075 in
+      let scaled = m * pow 10 p in
+      let n =
+        if ex >= 0 then scaled * pow 2 ex
+        else
+          let d = pow 2 (0 - ex) in
+          let q = scaled / d and r = scaled mod d in
+          if 2 * r > d || (2 * r = d && q mod 2 = 1) then q + 1 else q in
+      let unit = pow 10 p in
+      let fp = string_of_int (n mod unit) in
+      (if neg then "-" else "") ^ string_of_int (n / unit) ^
+      (if p = 0 then ""
+       else "." ^ String.make (p - String.length fp) '0' ^ fp)
 end;;
+
+module Filename = struct
+  let is_relative s = String.length s = 0 || String.get s 0 <> '/'
+  let concat dir file =
+    let n = String.length dir in
+    if n = 0 || String.get dir (n - 1) = '/' then dir ^ file
+    else dir ^ "/" ^ file
+  (* Creates the file in /tmp whatever TMPDIR says, by a check and then a
+     non-exclusive creation, with open_out's permissions. *)
+  let temp_file prefix suffix =
+    let rec attempt k =
+      if k >= 1000 then
+        raise (Sys_error "Filename.temp_file: cannot create a file in /tmp")
+      else
+        let name = concat "/tmp" (Candle.next_temp_name prefix suffix) in
+        if Candle.file_readable name then attempt (k + 1)
+        else
+          (try close_out (open_out name); name
+           with Text_io.Bad_file_name -> attempt (k + 1)) in
+    attempt 0
+end;;
+
