@@ -21,7 +21,6 @@ structure CandleDeclarations = struct
         val upds = List.map (fn f => Ast.Dlet ast_locs (Ast.Pvar (mk_record_update_name f cn))
           (Ast.Fun "" (Ast.Mat (Ast.Ident (Ast.Short "")) [(pat,Ast.Fun f rhs)]))) fs
     in constr::(projs @ upds) end;
-  fun distinct xs = case xs of [] => True | x::rest => not (member x rest) andalso distinct rest;
   fun ptree_TypeDefinition pt = case pt of
       Lf (_,l) => Inl (l,"Expected a type definition non-terminal")
     | Nd (n,l) args => if n <> Inl NTypeDefinition then Inl (l,"Expected a type definition non-terminal")
@@ -36,14 +35,17 @@ structure CandleDeclarations = struct
           in case datas of [] => Inr abs | _ =>
             let val defs = List.map sort_records datas
                 val recs = List.concat (List.map extract_record_defns defs)
-            in if not (List.all (fn (_,_,fs) => distinct fs) recs) then
+            in if not (List.all (fn (_,_,fs) => List.all_distinct fs) recs) then
               Inl (l,"record field names must be distinct")
             else let val recfuns = List.concat (List.map build_rec_funs recs)
                      val defs = List.map strip_record_fields defs
                      val dt = Ast.Dtype (to_locs l) (List.map (fn (_,tvs,nm,cs) => (tvs,(nm,cs))) defs)
                  in Inr (dt::(abs @ recfuns)) end end end end))
       | _ => Inl (l,"Impossible: nTypeDefinition");
-  fun build_dlet l binds =
+  fun build_dlet l binds = case simultaneous binds of
+      ([],_) => build_dlet1 l binds
+    | (firsts,rest) => [Ast.Dlocal (build_dlet1 l firsts) (build_dlet1 l rest)]
+  and build_dlet1 l binds =
     let val ast_locs = to_locs l
     in List.map (fn b => case b of
       Inl (Inl (c,fs),x) => Ast.Dlocal [Ast.Dlet ast_locs (Ast.Pvar " c") x]

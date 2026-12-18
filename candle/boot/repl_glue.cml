@@ -276,17 +276,11 @@ structure Lexer = struct
       case Alist.lookup keywords s of
         None => T_other s
       | Some tok => tok;
-    val symchars = String.explode "#$&*+-/=>@^|~!?%<:.()[]{},";
-    fun is_symbol c = List.exists (fn x => x = c) symchars;
-    fun is_alpha c =
-      Char.<= #"a" c andalso Char.<= c #"z" orelse
-      Char.<= #"A" c andalso Char.<= c #"Z";
-    fun is_digit c =
-      Char.<= #"0" c andalso Char.<= c #"9";
+    fun is_symbol c = Char.contains "#$&*+-/=>@^|~!?%<:.()[]{}," c;
     fun is_name_char c =
-      is_alpha c orelse is_digit c orelse c = #"_" orelse c = #"'";
+      Char.isAlphaNum c orelse c = #"_" orelse c = #"'";
     fun is_int_char c =
-      is_digit c orelse c = #"_" orelse c = #"l" orelse c = #"L" orelse
+      Char.isDigit c orelse c = #"_" orelse c = #"l" orelse c = #"L" orelse
       c = #"n";
     (* The whitespace that ends a type variable's tick: space, newline, tab
        and carriage return. *)
@@ -434,11 +428,11 @@ structure Lexer = struct
           | Some c =>
               if quoteSym c then
                 scan_quote ()
-              else if is_digit c then
+              else if Char.isDigit c then
                 scan_int c
               else if is_symbol c then
                 scan_symb c
-              else if is_alpha c orelse c = #"_" then
+              else if Char.isAlpha c orelse c = #"_" then
                 scan_name c
               else if Char.isSpace c then
                 scan_spaces c
@@ -508,11 +502,11 @@ structure Cakeml = struct
        case TextIO.inputLinesFile #"\n" fname of
          None => None
        | Some lns =>
-           ((if List.exists (fn x => x = fname) (!loadedFiles) then ()
+           ((if List.member fname (!loadedFiles) then ()
              else loadedFiles := fname :: !loadedFiles);
             Some lns));
     fun load1 fname =
-      if List.exists (fn x => x = fname) (!loadedFiles) then
+      if List.member fname (!loadedFiles) then
         (print ("- Already loaded: " ^ fname ^ "\n");
          None)
       else

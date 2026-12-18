@@ -133,10 +133,10 @@ structure CandleTypeDeclarations = struct
     | Inl _::rest => map_outr f rest
     | Inr x::rest => f x::map_outr f rest;
   fun extract_record_defns (l,vs,n,cs) =
-    map_outr (fn (cn,fields) => (l,cn,List.map (fn (f,_) => f) fields)) cs;
+    map_outr (fn (cn,fields) => (l,cn,List.map fst fields)) cs;
   fun strip_record_fields (l,vs,n,cs) = (l,vs,n,List.map (fn c => case c of
       Inl (cn,tys) => (cn,ctor_tup tys)
-    | Inr (cn,fields) => (cn,ctor_tup (List.map (fn (_,ty) => ty) fields))) cs);
+    | Inr (cn,fields) => (cn,ctor_tup (List.map snd fields))) cs);
   fun ptree_Semis pt = case pt of Lf (_,l) => Inl (l,"Expected a semicolons-list non-terminal")
     | Nd (n,l) args => if n <> Inl NSemis then Inl (l,"Expected a semicolons-list non-terminal")
       else case args of [s] => expect_tok s SemisT

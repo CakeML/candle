@@ -79,10 +79,10 @@ structure CandleLexer = struct
     | h::_ =>
         if not (ok_digit h) then Some (ErrorS,CandleLocation.Locs loc loc,cs) else
         let
-          val (digits,rest) = take_while (fn c => c = #"_" orelse ok_digit c) cs;
+          val (digits,rest) = List.split (fn c => c <> #"_" andalso not (ok_digit c)) cs;
           val clean = List.filter (fn c => c <> #"_") digits;
           val (suffix,rest2) = case rest of
-              c::tl => if char_in "lLn" c then (1,tl) else (0,rest)
+              c::tl => if Char.contains "lLn" c then (1,tl) else (0,rest)
             | [] => (0,rest);
         in Some (NumberS (to_int clean),
                  CandleLocation.Locs loc (next_loc (nsub (List.length digits + offset + suffix) 1) loc),
@@ -93,28 +93,28 @@ structure CandleLexer = struct
     case cs of
       [] => None
     | c::_ => if not (Char.isDigit c) then None else
-        let val (digits,rest) = take_while (fn c => c = #"_" orelse Char.isDigit c) cs
+        let val (digits,rest) = List.split (fn c => c <> #"_" andalso not (Char.isDigit c)) cs
         in Some (List.filter (fn c => c <> #"_") digits,List.length digits,rest) end;
 
   fun scan_float2 cs =
     case cs of
       #"."::tl =>
-        let val (digits,rest) = take_while (fn c => c = #"_" orelse Char.isDigit c) tl
+        let val (digits,rest) = List.split (fn c => c <> #"_" andalso not (Char.isDigit c)) tl
         in Some (#"."::List.filter (fn c => c <> #"_") digits,List.length digits + 1,rest) end
     | _ => None;
 
   fun scan_float3 cs =
     case cs of
       x::y::rest =>
-        if not (char_in "eE" x) then None else
-        if char_in "+-" y then
+        if not (Char.contains "eE" x) then None else
+        if Char.contains "+-" y then
           (case rest of
             [] => None
           | c::_ => if not (Char.isDigit c) then None else
-              let val (digits,rest2) = take_while (fn c => c = #"_" orelse Char.isDigit c) rest
+              let val (digits,rest2) = List.split (fn c => c <> #"_" andalso not (Char.isDigit c)) rest
               in Some (x::y::List.filter (fn c => c <> #"_") digits,2 + List.length digits,rest2) end)
         else if not (Char.isDigit y) then None else
-          let val (digits,rest2) = take_while (fn c => c = #"_" orelse Char.isDigit c) rest
+          let val (digits,rest2) = List.split (fn c => c <> #"_" andalso not (Char.isDigit c)) rest
           in Some (x::y::List.filter (fn c => c <> #"_") digits,2 + List.length digits,rest2) end
     | _ => None;
 
@@ -165,22 +165,34 @@ structure CandleLexer = struct
             None => Some (OtherS [c],CandleLocation.Locs loc loc,cs)
           | Some (ErrorS,_,_) => Some (OtherS [c],CandleLocation.Locs loc loc,cs)
           | Some res => Some res)
-        else if prefix [#"*",#")"] input then
-          Some (ErrorS,CandleLocation.Locs loc (next_loc 2 loc),drop 1 cs)
-        else if prefix [#"(",#"*",#"C",#"M",#"L"] input then
-          (case scan_pragma 0 0 (drop 4 cs) loc of
+        else if List.isPrefix [#"*",#")"] input then
+          Some (ErrorS,CandleLocation.Locs loc (next_loc 2 loc),List.drop cs 1)
+        else if List.isPrefix [#"(",#"*",#"C",#"M",#"L"] input then
+          (case scan_pragma 0 0 (List.drop cs 4) loc of
             None => Some (ErrorS,CandleLocation.Locs loc loc,[])
-          | Some (n,loc2,rest) => Some (PragmaS (take n (drop 4 cs)),CandleLocation.Locs loc loc2,rest))
-        else if prefix [#"(",#"*"] input then
-          (case skip_comment (drop 1 cs) 0 (next_loc 2 loc) of
+          | Some (n,loc2,rest) => Some (PragmaS (List.take (List.drop cs 4) n),CandleLocation.Locs loc loc2,rest))
+        else if List.isPrefix [#"(",#"*"] input then
+          (case skip_comment (List.drop cs 1) 0 (next_loc 2 loc) of
             None => Some (ErrorS,CandleLocation.Locs loc (next_loc 2 loc),[])
           | Some (rest,loc2) => next_sym rest loc2)
-        else if char_in "()[]{}," c then Some (OtherS [c],CandleLocation.Locs loc loc,cs)
-        else if char_in "#$&*+-/=>@^|~!?%<:.;" c then
-          let val (s,rest) = take_while (char_in "#$&*+-/=>@^|~!?%<:.;") input
+        else if Char.contains "()[]{}," c then Some (OtherS [c],CandleLocation.Locs loc loc,cs)
+        (* OCaml's lexical rules: ":", "." and ";" begin only the keywords
+           ":", "::", ":=", ":>", ".", "..", ";" and ";;"; any other symbol
+           is one of "!$%&*+-/<=>?@^|~#" followed by operator characters. *)
+        else if Char.contains ":.;" c then
+          let val s = case cs of
+                d::_ => if (c = #":" andalso Char.contains ":=>" d) orelse
+                           (c = #"." andalso d = #".") orelse
+                           (c = #";" andalso d = #";") then [c,d] else [c]
+              | [] => [c]
+          in Some (OtherS s,CandleLocation.Locs loc (next_loc (nsub (List.length s) 1) loc),
+                   List.drop input (List.length s)) end
+        else if Char.contains "!$%&*+-/<=>?@^|~#" c then
+          let val (s,rest) = List.split (fn c => not (Char.contains "~!?$&*+-/=>@^|%<:." c)) cs
+              val s = c::s
           in Some (OtherS s,CandleLocation.Locs loc (next_loc (nsub (List.length s) 1) loc),rest) end
         else if Char.isAlpha c orelse c = #"_" then
-          let val (s,rest) = take_while (fn c => Char.isAlphaNum c orelse char_in "'_" c) input
+          let val (s,rest) = List.split (fn c => not (Char.isAlphaNum c orelse Char.contains "'_" c)) input
           in Some (OtherS s,CandleLocation.Locs loc (next_loc (nsub (List.length s) 1) loc),rest) end
         else Some (ErrorS,CandleLocation.Locs loc loc,cs);
 

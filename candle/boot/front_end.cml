@@ -5,7 +5,7 @@
 structure CandleFrontEnd = struct
   fun run_lexer input =
     let val tokens = CandleLexer.lex input;
-        val errors = List.map (fn (_,l) => l)
+        val errors = List.map snd
           (List.filter (fn (t,_) => t = CandleTokens.LexErrorT) tokens);
     in case errors of [] => Inr tokens | _ => Inl errors end;
   fun destResult result = case result of

@@ -30,7 +30,7 @@ structure CandleConversionSupport = struct
     else if mn = "Ast_sexp" then "AstSexp"
     else if mn = "Socket_io" then "SocketIO" else mn;
   fun destLf pt = case pt of Lf x => Inr x | Nd (_,l) _ => Inl (l,"destLf");
-  fun token pt = fmap (fn (tk,_) => tk) (destLf pt);
+  fun token pt = fmap fst (destLf pt);
   fun ident pt = bind (token pt) (fn tk =>
     option (case tk of IdentT s => Some s | _ => None));
   fun expect_tok pt expected = bind (destLf pt) (fn (tk,l) =>

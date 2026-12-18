@@ -15,7 +15,7 @@ structure CandleExpressions = struct
       let fun err s = Inl (l,s)
           fun unary nt s = case args of [a] => ptree_Expr nt a | _ => err s
           fun dispatch nts bad arity = case args of [a] => bind (nterm_of a) (fn m =>
-            case m of Inl nt => if member nt nts then ptree_Expr nt a else err bad
+            case m of Inl nt => if List.member nt nts then ptree_Expr nt a else err bad
               | _ => err bad) | _ => err arity
           fun binary single left right bad = expr_binary single left right l bad args
           fun rec_update checks c x u = bind (check_tokens checks) (fn _ =>
@@ -129,7 +129,7 @@ structure CandleExpressions = struct
           bind (ptree_LetBindings bs) (fn binds => fmap (fn x => build_lets x binds) (ptree_Expr NExpr e)))
         | _ => err "Impossible: nELet")
       | NEMatch => (case args of [mt,e,wt,pm] => bind (check_tokens [(mt,MatchT),(wt,WithT)]) (fn _ =>
-          bind (ptree_Expr NExpr e) (fn x => fmap (fn rows => build_match x (flatten_pmatch rows))
+          bind (ptree_Expr NExpr e) (fn x => fmap (fn rows => build_match x rows)
             (ptree_PatternMatch pm))) | _ => err "Impossible: nEMatch")
       | NEFun => (case args of [ft,ps,ar,e] => bind (check_tokens [(ft,FunT),(ar,RarrowT)]) (fn _ =>
           bind (ptree_Patterns ps) (fn pats => bind (ptree_Expr NExpr e) (fn x =>
@@ -140,10 +140,10 @@ structure CandleExpressions = struct
             (single_patterns l "Or-patterns are not allowed in fun expressions" pats)))))
         | _ => err "Impossible: nEFun")
       | NEFunction => (case args of [ft,pm] => bind (expect_tok ft FunctionT) (fn _ =>
-          fmap (fn rows => build_function (flatten_pmatch rows)) (ptree_PatternMatch pm))
+          fmap build_function (ptree_PatternMatch pm))
         | _ => err "Impossible: nEFunction")
       | NETry => (case args of [tt,e,wt,pm] => bind (check_tokens [(tt,TryT),(wt,WithT)]) (fn _ =>
-          bind (ptree_Expr NExpr e) (fn x => fmap (fn rows => build_handle x (flatten_pmatch rows))
+          bind (ptree_Expr NExpr e) (fn x => fmap (build_handle x)
             (ptree_PatternMatch pm))) | _ => err "Impossible: nETry")
       | NEWhile => (case args of [wt,e,dt,b,done] =>
           bind (check_tokens [(wt,WhileT),(dt,DoT),(done,DoneT)]) (fn _ =>
