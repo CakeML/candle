@@ -725,6 +725,7 @@ let NORM_ARITH =
       | _ -> augment_norm true tm acc in
     find_normedterms in
   let lincomb_neg t = mapf minus_num t in
+  (* Upstream: lincomb_cmul and lincomb_add are defined here, as local lets. *)
   let lincomb_sub l r = lincomb_add l (lincomb_neg r) in
   let lincomb_eq l r = lincomb_sub l r = undefined in
   let rec vector_lincomb tm =

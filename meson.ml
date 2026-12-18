@@ -588,7 +588,8 @@ module Meson = struct
     fun thms ->
       let tab = Hashtbl.create 97 in
       let keep ((a,(b,_)) as r) acc =
-        let key = Hashtbl.hash (a,b) in
+        (* Upstream: let key = Hashtbl.hash (a,b) in *)
+        let key = (a,b) in
         let bucket = try Hashtbl.find tab key with Not_found -> [] in
         if exists (eqt r) bucket then acc
         else (Hashtbl.replace tab key (r::bucket); r::acc) in

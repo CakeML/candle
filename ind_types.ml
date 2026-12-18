@@ -1894,9 +1894,14 @@ let define_type_raw =
       try let x = assoc (fst(hd newentries)) (!store) in
           store := map (fun (s,_) -> s,x) (rev(tl newentries)) @ (!store)
       with Failure _ -> () in
+    (* Upstream: no share'; share is used at both types. *)
+    let share' store =
+      try let x = assoc (fst(hd newentries)) (!store) in
+          store := map (fun (s,_) -> s,x) (rev(tl newentries)) @ (!store)
+      with Failure _ -> () in
     (inductive_type_store := newentries @ (!inductive_type_store);
      extend_rectype_net (hd newentries);
-     share distinctness_store; share injectivity_store; ith1,rth1);;
+     share distinctness_store; share' injectivity_store; ith1,rth1);;
 
 (* ----------------------------------------------------------------------- *)
 (* The overall function, with rather crude string-based benignity.         *)

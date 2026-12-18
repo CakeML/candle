@@ -410,7 +410,7 @@ let prove_monotonicity_hyps =
 
 let the_inductive_definitions = ref ([]:(thm*thm*thm) list);;
 
-let the_coinductive_definitions = ref [];;
+let the_coinductive_definitions = ref ([]:(thm*thm*thm) list);;
 
 let prove_inductive_relations_exist,new_inductive_definition,
     prove_coinductive_relations_exist,new_coinductive_definition =

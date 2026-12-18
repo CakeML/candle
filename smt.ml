@@ -240,10 +240,14 @@ let rec smt_tid st tm =
    (let add tab key =
       try let r = Hashtbl.find tab key in r := k :: !r
       with Not_found -> Hashtbl.add tab key (ref [k]) in
+    (* Upstream: no add'; add is used at both types. *)
+    let add' tab key =
+      try let r = Hashtbl.find tab key in r := k :: !r
+      with Not_found -> Hashtbl.add tab key (ref [k]) in
     st.tused.(k) <- true;
     if not (Hashtbl.mem st.computed tm) then add st.bytype (type_of tm);
     match fst(strip_comb tm) with
-      Const(s,_) | Var(s,_) when is_comb tm -> add st.byhead s
+      Const(s,_) | Var(s,_) when is_comb tm -> add' st.byhead s
     | _ -> ());
   k
 

@@ -264,10 +264,12 @@ let find_witnesses provers vs tm : instantiation =
                               (conjuncts bod)) in
   let q = list_mk_exists(avs,p) and lconsts = subtract (frees p) avs in
   let restrict l = filter (fun (_,v) -> mem v vs) l in
+  (* Upstream: no restrict'; restrict is used at both types. *)
+  let restrict' l = filter (fun (_,v) -> mem v vs) l in
   tryfind (fun pr ->
     let bcs,insts,tyin = term_match lconsts p (concl(apply_prover pr q)) in
     if exists (fun (ty,v) -> ty <> v) tyin then fail()
-    else restrict bcs,restrict insts,[])
+    else restrict bcs,restrict' insts,[])
   provers;;
 
 (* ------------------------------------------------------------------------- *)
@@ -390,14 +392,17 @@ let AUGMENT_SIMPSET cth (Simpset(net,prover,provers,rewmaker)) =
 
 exception Simp_abandon of (term list * term list * bool);;
 
+let frames = ref ([]:(term list * term list * bool) list);;
+
+let within f g x =
+  let old = !frames in
+  frames := f::old;
+  try let y = g x in frames := old; y
+  with e -> frames := old; raise e;;
+
 let ONCE_DEPTH_SQCONV,DEPTH_SQCONV,REDEPTH_SQCONV,
     TOP_DEPTH_SQCONV,TOP_SWEEP_SQCONV =
-  let frames = ref ([]:(term list * term list * bool) list) in
-  let within f g x =
-    let old = !frames in
-    frames := f::old;
-    try let y = g x in frames := old; y
-    with e -> frames := old; raise e in
+  (* Upstream: frames and within are defined here, as local lets. *)
   let barrier = ([],[],true) in
   let commit th =
     let hs = hyp th in

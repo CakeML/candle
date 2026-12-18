@@ -1064,6 +1064,7 @@ let rec map_all f xs x =
   |y::ys -> f y x :: map_all f ys x
 
 let rec REPEAT_UNCHANGED_CTXIMPCONV =
+  (* Upstream: map_all is defined here, as a local let. *)
   fun (cs:imp_conv with_context list) ->
     With_context(
       ((fun v t ->

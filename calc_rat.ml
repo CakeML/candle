@@ -798,6 +798,14 @@ let SMT_POLY_CONV =
 type smt_linear = Smt_refuted of (int,num)func Lazy.t
                 | Smt_model of (term,num)func;;
 
+(* Linear forms: sums of multiples of terms or, in certificates, of the
+   numbers of the constraints given *)
+let linear_add e1 e2 = combine (+/) (fun z -> z =/ num_0) e1 e2;;
+
+let mix c1 e1 c2 e2 =
+  let scale c e = if c =/ num_1 then e else mapf (fun x -> c */ x) e in
+  linear_add (scale c1 e1) (scale c2 e2);;
+
 let smt_linear =
   let one_tm = `&1:real` and zero_tm = `&0:real`
   and add_tm = `(+):real->real->real` and mul_tm = `(*):real->real->real`
@@ -819,13 +827,8 @@ let smt_linear =
    (`x:real > &0 ==> y >= &0 ==> (&n + &1) * x + y > &0`,
     SIMP_TAC[real_ge; real_gt; REAL_LTE_ADD; REAL_LT_MUL;
              REAL_ARITH `&0:real < &n + &1`]) in
-  (* Linear forms: sums of multiples of terms or, in certificates, of the
-     numbers of the constraints given *)
-  let linear_add e1 e2 = combine (+/) (fun z -> z =/ num_0) e1 e2
-  and coeff v e = tryapplyd e v num_0 in
-  let mix c1 e1 c2 e2 =
-    let scale c e = if c =/ num_1 then e else mapf (fun x -> c */ x) e in
-    linear_add (scale c1 e1) (scale c2 e2) in
+  (* Upstream: linear_add and mix are defined here, as local lets. *)
+  let coeff v e = tryapplyd e v num_0 in
   let rec lin_of_hol tm =
     if tm = zero_tm then undefined
     else if not (is_comb tm) then (tm |=> num 1)
@@ -1037,6 +1040,18 @@ let smt_linear =
 (* (e.g. abs x = x \/ abs x = --x) returned for the SAT solver to explore.   *)
 (* ------------------------------------------------------------------------- *)
 
+(* Functions of terms whose results are kept for later calls *)
+let memo f =
+  let table = Hashtbl.create 1000 in
+  fun tm ->
+    try Hashtbl.find table tm with Not_found ->
+    let y = f tm in
+    if Hashtbl.length table > 20000 then Hashtbl.reset table;
+    Hashtbl.add table tm y; y;;
+
+let fresh table key =
+  not (Hashtbl.mem table key) && (Hashtbl.add table key (); true);;
+
 let SMT_ARITH (rels,bins,muls,pows,unops) types pushes special =
   let pth_real = prove
    (`(x < y <=> y - x > &0) /\ (x <= y <=> y - x >= &0) /\
@@ -1085,14 +1100,7 @@ let SMT_ARITH (rels,bins,muls,pows,unops) types pushes special =
   let real_conv =
     GEN_REWRITE_CONV I [pth_real] THENC
     GEN_REWRITE_CONV TOP_DEPTH_CONV pushes THENC LAND_CONV SMT_POLY_CONV in
-  (* Functions of terms whose results are kept for later calls *)
-  let memo f =
-    let table = Hashtbl.create 1000 in
-    fun tm ->
-      try Hashtbl.find table tm with Not_found ->
-      let y = f tm in
-      if Hashtbl.length table > 20000 then Hashtbl.reset table;
-      Hashtbl.add table tm y; y in
+  (* Upstream: memo is defined here, as a local let. *)
   (* From A |- lit to A |- p = &0, p >= &0 or p > &0; fails if the literal
      is not an arithmetic one *)
   let norm_rule th =
@@ -1193,8 +1201,7 @@ let SMT_ARITH (rels,bins,muls,pows,unops) types pushes special =
        arguments of functions in the same congruence class (so with any
        earlier arguments equal), one for each class of argument *)
     let neqpairs = map (fun (_,(_,_,s,t,_)) -> s,t) neqs in
-    let fresh table key =
-      not (Hashtbl.mem table key) && (Hashtbl.add table key (); true) in
+    (* Upstream: fresh is defined here, as a local let. *)
     let args =
       let seen = Hashtbl.create 100 in
       itlist (fun lit -> itlist (fun (f,x) acc ->
