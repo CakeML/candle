@@ -518,7 +518,8 @@ let CLASH = define
 (* We want induction/recursion on term size next.                            *)
 (* ------------------------------------------------------------------------- *)
 
-let rec sizeof = define
+(* Upstream: let rec sizeof = define *)
+let sizeof = define
  `(sizeof (Var x ty) = 1) /\
   (sizeof (Equal ty) = 1) /\
   (sizeof (Select ty) = 1) /\
