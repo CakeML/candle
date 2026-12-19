@@ -1,70 +1,26 @@
-(*
-  In lieu of writing 'open Kernel;;'
-*)
+open Kernel;;
 
-let aty = Kernel.mk_vartype "A";;
-let bool_ty = Kernel.mk_type ("bool", []);;
+let aty = mk_vartype "A";;
+let bool_ty = mk_type ("bool", []);;
 
-let mk_vartype = Kernel.mk_vartype;;
-let is_type = Kernel.is_type;;
-let is_vartype = Kernel.is_vartype;;
-let type_subst = Kernel.type_subst;;
-let is_var = Kernel.is_var;;
-let is_const = Kernel.is_const;;
-let is_abs = Kernel.is_abs;;
-let is_comb = Kernel.is_comb;;
-let mk_var = Kernel.mk_var;;
-let vfree_in = Kernel.call_vfree_in;;
-let freesin = Kernel.call_freesin;;
-let frees = Kernel.call_frees;;
-let freesl = Kernel.freesl;;
-let tyvars = Kernel.call_tyvars;;
-let type_vars_in_term = Kernel.call_type_vars_in_term;;
-let variant = Kernel.call_variant;;
-let dest_thm = Kernel.dest_thm;;
-let hyp = Kernel.hyp;;
-let concl = Kernel.concl;;
-let dest_type = Kernel.dest_type;;
-let dest_vartype = Kernel.dest_vartype;;
-let dest_var = Kernel.dest_var;;
-let dest_const = Kernel.dest_const;;
-let dest_comb = Kernel.dest_comb;;
-let dest_abs = Kernel.dest_abs;;
-let rator = Kernel.rator;;
-let rand = Kernel.rand;;
-let dest_eq = Kernel.dest_eq;;
-let mk_abs = Kernel.mk_abs;;
-let get_type_arity = Kernel.get_type_arity;;
-let mk_type = Kernel.mk_type;;
-let type_of = Kernel.call_type_of;;
-let get_const_type = Kernel.get_const_type;;
-let mk_comb = Kernel.mk_comb;;
-let mk_const = Kernel.mk_const;;
-let new_constant = Kernel.new_constant;;
-let new_type = Kernel.new_type;;
-let EQ_MP = Kernel.EQ_MP;;
-let ASSUME = Kernel.ASSUME;;
-let new_axiom = Kernel.new_axiom;;
-let vsubst = Kernel.vsubst;;
-let inst = Kernel.inst;;
-let REFL = Kernel.REFL;;
-let TRANS = Kernel.TRANS;;
-let MK_COMB = Kernel.MK_COMB;;
-let ABS = Kernel.ABS;;
-let BETA = Kernel.BETA;;
-let DEDUCT_ANTISYM_RULE = Kernel.DEDUCT_ANTISYM_RULE;;
-let new_specification = Kernel.new_specification;;
-let new_basic_definition = Kernel.new_basic_definition;;
-let INST_TYPE = Kernel.INST_TYPE;;
-let INST = Kernel.INST;;
+let vfree_in = call_vfree_in;;
+let freesin = call_freesin;;
+let frees = call_frees;;
+let tyvars = call_tyvars;;
+let type_vars_in_term = call_type_vars_in_term;;
+let variant = call_variant;;
+let type_of = call_type_of;;
+(* As in fusion.ml, definitions () lists the theorems new_basic_definition
+   has returned, most recent first. *)
+let definitions, new_basic_definition =
+  let the_definitions = ref ([]: thm list) in
+  (fun () -> !the_definitions),
+  (fun tm ->
+     let dth = Kernel.new_basic_definition tm in
+     the_definitions := dth :: !the_definitions; dth);;
 
 let new_basic_type_definition tyname (absname,repname) th =
   Kernel.new_basic_type_definition (tyname, (absname, (repname, th)));;
-
-let axioms = Kernel.axioms;;
-let types = Kernel.types;;
-let constants = Kernel.constants;;
-let print_thm = Kernel.print_thm;;
 
 let mk_fun_ty ty1 ty2 = mk_type("fun",[ty1; ty2]);;
 let bty = mk_vartype "B";;
@@ -87,13 +43,37 @@ let mk_eq =
  * ------------------------------------------------------------------------- *)
 
 module Type = struct
+  let rec equal ty1 ty2 =
+    ty1 == ty2 ||
+    (match ty1, ty2 with
+     | Tyvar x1, Tyvar x2 -> x1 = x2
+     | Tyapp (x1,a1), Tyapp (x2,a2) -> x1 = x2 && equal_list a1 a2
+     | _ -> false)
+  and equal_list tys1 tys2 =
+    tys1 == tys2 ||
+    (match tys1, tys2 with
+     | [], [] -> true
+     | ty1::r1, ty2::r2 -> equal ty1 ty2 && equal_list r1 r2
+     | _ -> false)
+  ;;
   let rec compare ty1 ty2 =
+    if ty1 == ty2 then 0 else
     match ty1, ty2 with
     | Tyvar x1, Tyvar x2 -> String.compare x1 x2
     | Tyvar _, Tyapp _ -> -1
-    | Tyapp (x1,a1), Tyapp (x2,a2) ->
-        Pair.compare String.compare (List.compare compare) (x1,a1) (x2,a2)
     | Tyapp _, Tyvar _ -> 1
+    | Tyapp (x1,a1), Tyapp (x2,a2) ->
+        let c = String.compare x1 x2 in
+        if c <> 0 then c else compare_list a1 a2
+  and compare_list tys1 tys2 =
+    if tys1 == tys2 then 0 else
+    match tys1, tys2 with
+    | [], [] -> 0
+    | [], _ -> -1
+    | _, [] -> 1
+    | ty1::r1, ty2::r2 ->
+        let c = compare ty1 ty2 in
+        if c <> 0 then c else compare_list r1 r2
   ;;
   let (<) ty1 ty2 = compare ty1 ty2 < 0
   ;;
@@ -102,22 +82,36 @@ module Type = struct
 end;;
 
 module Term = struct
+  let rec equal t1 t2 =
+    t1 == t2 ||
+    (match t1, t2 with
+     | Var (x1,ty1), Var (x2,ty2) -> x1 = x2 && Type.equal ty1 ty2
+     | Const (x1,ty1), Const (x2,ty2) -> x1 = x2 && Type.equal ty1 ty2
+     | Comb (s1,u1), Comb (s2,u2) -> equal s1 s2 && equal u1 u2
+     | Abs (s1,u1), Abs (s2,u2) -> equal s1 s2 && equal u1 u2
+     | _ -> false)
+  ;;
   let rec compare t1 t2 =
+    if t1 == t2 then 0 else
     match t1, t2 with
     | Var (x1,ty1), Var (x2,ty2) ->
-        Pair.compare String.compare Type.compare (x1,ty1) (x2,ty2)
+        let c = String.compare x1 x2 in
+        if c <> 0 then c else Type.compare ty1 ty2
     | Var _, _ -> -1
-    | Const (x1,ty1), Const (x2,ty2) ->
-        Pair.compare String.compare Type.compare (x1,ty1) (x2,ty2)
     | Const _, Var _ -> 1
+    | Const (x1,ty1), Const (x2,ty2) ->
+        let c = String.compare x1 x2 in
+        if c <> 0 then c else Type.compare ty1 ty2
     | Const _, _ -> -1
-    | Comb (s1,s2), Comb (t1,t2) ->
-        Pair.compare compare compare (s1,s2) (t1,t2)
     | Comb _, Var _ -> 1
     | Comb _, Const _ -> 1
+    | Comb (s1,u1), Comb (s2,u2) ->
+        let c = compare s1 s2 in
+        if c <> 0 then c else compare u1 u2
     | Comb _, Abs _ -> -1
-    | Abs (s1,s2), Abs (t1,t2) ->
-        Pair.compare compare compare (s1,s2) (t1,t2)
+    | Abs (s1,u1), Abs (s2,u2) ->
+        let c = compare s1 s2 in
+        if c <> 0 then c else compare u1 u2
     | Abs _, _ -> 1
   ;;
   let (<) t1 t2 = compare t1 t2 < 0
@@ -144,19 +138,19 @@ let rec ordav env x1 x2 =
   match env with
   | [] -> Term.compare x1 x2
   | (t1,t2)::env ->
-      if Term.compare x1 t1 = 0 then
-        if Term.compare x2 t2 = 0 then
+      if Term.equal x1 t1 then
+        if Term.equal x2 t2 then
           0
         else
           -1
-      else if Term.compare x2 t2 = 0 then
+      else if Term.equal x2 t2 then
         1
       else
         ordav env x1 x2
 ;;
 
 let rec orda env t1 t2 =
-  if Cake.List.null env && t1 = t2 then 0 else
+  if t1 == t2 && List.for_all (fun (x,y) -> Term.equal x y) env then 0 else
     match t1, t2 with
     | Var (_,_), Var (_,_) -> ordav env t1 t2
     | Const (_,_), Const (_,_) -> Term.compare t1 t2
