@@ -7,8 +7,10 @@ let (!=) x y = not (Cake.Runtime.ptrEq x y);;
 
 let ref x = Ref x;;
 
-let (/) x y = Cake.Int.quot x y;;
-let (mod) x y = Cake.Int.rem x y;;
+exception Division_by_zero;;
+
+let (/) x y = if y = 0 then raise Division_by_zero else Cake.Int.quot x y;;
+let (mod) x y = if y = 0 then raise Division_by_zero else Cake.Int.rem x y;;
 let (-.) x y = Cake.Double.(-) x y;;
 let (+.) x y = Cake.Double.(+) x y;;
 let ( *.) x y = Cake.Double.( * ) x y;;
@@ -17,6 +19,9 @@ let ( ** ) x y = Cake.Double.pow x y;;
 let (||) x y = x || y;;
 
 let log x = Cake.Double.ln x;;
+let exp x = Cake.Double.exp x;;
+let sqrt x = Cake.Double.sqrt x;;
+let abs_float x = Cake.Double.abs x;;
 
 (* negint and negfloat come from repl_glue.cml: Candle syntax cannot
    write ~, and CakeML syntax cannot write ~- nor ~-. *)
@@ -49,6 +54,7 @@ let pp_exn e =
      Pretty_printer.app_block "Invalid_argument" [Pretty_printer.pp_string s]
   | End_of_file -> Pretty_printer.token "End_of_file"
   | Not_found -> Pretty_printer.token "Not_found"
+  | Division_by_zero -> Pretty_printer.token "Division_by_zero"
   | _ -> Pretty_printer.token "<exn>";;
 
 (* Some conversions in OCaml style: *)
@@ -68,7 +74,9 @@ let pp_rat r =
 
 let string_of_float = Cake.Double.toString;;
 
-let int_of_string = Cake.Option.valOf o Cake.Int.fromString;;
+let int_of_string s = match Cake.Int.fromString s with
+  | Some n -> n
+  | None -> failwith "int_of_string";;
 
 (* Left shifting integers. HOL Light expects these to not be bigints, so I
    suppose we can just map in and out of word64. *)
@@ -126,6 +134,11 @@ let abs x = if x < 0 then -x else x;;
 
 let ignore x = x; ();;
 
+let incr r = r := !r + 1;;
+let decr r = r := !r - 1;;
+let succ n = n + 1;;
+let pred n = n - 1;;
+
 let rec rev_append xs acc =
   match xs with
   | [] -> acc
@@ -150,10 +163,24 @@ let concat_map f =
 
 let invalid_arg s = raise (Invalid_argument s);;
 
-let open_in name = try Text_io.openIn name
-  with Text_io.Bad_file_name -> raise (Sys_error ("open_in " ^ name))
+(* An input channel is a stream, the number of bytes the channel has
+   delivered, once in_channel_length has read the rest of the stream that
+   rest with the number of its bytes delivered so far, and whether the
+   channel is closed. Reads take from the rest when there is one, else from
+   the stream; on a closed channel they raise Sys_error, as OCaml's do. *)
+type in_channel =
+  In_channel of Text_io.instream * int ref * (string * int ref) option ref
+                * bool ref;;
+
+let open_in name =
+  try In_channel (Text_io.openIn name, ref 0, ref None, ref false)
+  with Text_io.Bad_file_name ->
+    raise (Sys_error (name ^ ": No such file or directory"))
 ;;
 
+let open_in_bin = open_in;;
+
+(* Known issue: the output functions raise CakeML's Bad_file_name and InvalidFD where OCaml raises Sys_error or, closing twice, does nothing. *)
 let open_out name = Text_io.openOut name;;
 
 let stdout = Text_io.stdOut;;
@@ -162,14 +189,73 @@ let output_char oc c = Text_io.output1 oc c;;
 
 let output_string oc s = Text_io.output oc s;;
 
-let close_in fd = Text_io.closeIn fd;;
+let close_in (In_channel (s, _, rest, closed)) =
+  if !closed then () else (closed := true; rest := None; Text_io.closeIn s);;
 
 let close_out fd = Text_io.closeOut fd;;
 
-let input_line fd =
-  match Text_io.inputLine fd with
-  | Some l -> l
+let input_char (In_channel (s, count, rest, closed)) =
+  if !closed then raise (Sys_error "Bad file descriptor") else
+  match !rest with
+  | Some (r, used) ->
+      if !used >= Cake.String.size r then raise End_of_file
+      else (let c = Cake.String.sub r !used in
+            used := !used + 1; count := !count + 1; c)
+  | None ->
+      (match Text_io.input1 s with
+       | Some c -> count := !count + 1; c
+       | None -> raise End_of_file)
+;;
+
+(* The next line, without its newline; the last line of the input may have
+   none. *)
+let input_line ic =
+  let rec go acc =
+    match (try Some (input_char ic) with End_of_file -> None) with
+    | None -> if acc = [] then raise End_of_file else acc
+    | Some '\n' -> acc
+    | Some c -> go (c :: acc) in
+  let started = (try Some (input_char ic) with End_of_file -> None) in
+  match started with
   | None -> raise End_of_file
+  | Some '\n' -> ""
+  | Some c -> Cake.String.implode (Cake.List.rev (go [c]))
+;;
+
+(* The size of the input: the bytes delivered and the rest, which is read
+   from the stream into the channel at the first call. Unlike OCaml's, which
+   asks the file system, this takes time and space in the unread input. *)
+let in_channel_length (In_channel (s, count, rest, closed)) =
+  if !closed then raise (Sys_error "Bad file descriptor") else
+  match !rest with
+  | Some (r, used) -> !count + (Cake.String.size r - !used)
+  | None ->
+      let r = Text_io.inputAll s in
+      rest := Some (r, ref 0);
+      !count + Cake.String.size r
+;;
+
+let really_input_string (In_channel (s, count, rest, closed)) n =
+  if n < 0 then invalid_arg "really_input_string" else
+  if !closed then raise (Sys_error "Bad file descriptor") else
+  match !rest with
+  | Some (r, used) ->
+      let size = Cake.String.size r in
+      if !used + n > size then
+        (count := !count + (size - !used); used := size; raise End_of_file)
+      else (let x = Cake.String.substring r !used n in
+            used := !used + n; count := !count + n; x)
+  | None ->
+      let buf = Cake.Word8_array.array n (Cake.Word8.fromInt 0) in
+      let rec fill off =
+        if off >= n then ()
+        else
+          let k = Text_io.input s buf off (n - off) in
+          if k = 0 then (count := !count + off; raise End_of_file)
+          else fill (off + k) in
+      fill 0;
+      count := !count + n;
+      Cake.Word8_array.substring buf 0 n
 ;;
 
 (* There isn't really a maximal integer since we have bignums. *)
@@ -199,7 +285,55 @@ module Candle = struct
        | 0 -> cmp3 c1 c2
        | c -> c)
     | c -> c
+  (* Targets of candle/boot's lowering of for and while loops. *)
+  let rec for_to i hi f = if i > hi then () else (f i; for_to (i + 1) hi f)
+  let rec for_downto i lo f = if i < lo then () else (f i; for_downto (i - 1) lo f)
+  let rec while_loop c b = if c () then (b (); while_loop c b) else ()
+  (* The representation of Lazy.t; candle/boot lowers lazy e to
+     lazy_from_fun (fun _ -> e). *)
+  type 'a lazy_state =
+      Lazy_delayed of (unit -> 'a)
+    | Lazy_forcing
+    | Lazy_value of 'a
+    | Lazy_raised of exn
+  type 'a lazy_t = Lazy_cell of 'a lazy_state ref
+  let lazy_from_fun f = Lazy_cell (ref (Lazy_delayed f))
 end;;
+
+module Lazy = struct
+  type 'a t = 'a Candle.lazy_t
+  exception Undefined
+  let from_fun f = Candle.lazy_from_fun f
+  let from_val v = Candle.Lazy_cell (ref (Candle.Lazy_value v))
+  let force (Candle.Lazy_cell r) =
+    match !r with
+      Candle.Lazy_value v -> v
+    | Candle.Lazy_raised e -> raise e
+    | Candle.Lazy_forcing -> raise Undefined
+    | Candle.Lazy_delayed f ->
+        r := Candle.Lazy_forcing;
+        (try let v = f () in r := Candle.Lazy_value v; v
+         with e -> (r := Candle.Lazy_raised e; raise e))
+end;;
+
+let pp_exn e =
+  match e with
+  | Assert_failure ("", 0, 0) ->
+      Pretty_printer.token "Assert_failure (an assert failed; Candle does not record its location)"
+  | Assert_failure (f, l, c) ->
+      Pretty_printer.app_block "Assert_failure"
+        [Pretty_printer.tuple [Pretty_printer.pp_string f;
+           Pretty_printer.token (string_of_int l);
+           Pretty_printer.token (string_of_int c)]]
+  | Match_failure ("", 0, 0) ->
+      Pretty_printer.token "Match_failure (no pattern matched; Candle does not record the location)"
+  | Match_failure (f, l, c) ->
+      Pretty_printer.app_block "Match_failure"
+        [Pretty_printer.tuple [Pretty_printer.pp_string f;
+           Pretty_printer.token (string_of_int l);
+           Pretty_printer.token (string_of_int c)]]
+  | Lazy.Undefined -> Pretty_printer.token "Lazy.Undefined"
+  | _ -> pp_exn e;;
 
 module Bytes = struct
   let length s = Cake.Word8_array.length s
@@ -207,14 +341,17 @@ module Bytes = struct
        additionally, OCaml returns an uninitialized sequence with
        arbitrary bytes. *)
   let create n =
-    if n < 0 then invalid_arg "Bytes.create: negative argument" else
+    if n < 0 then invalid_arg "Bytes.create" else
       Cake.Word8_array.array n (Cake.Word8.fromInt 0)
-  (* NOTE OCaml can raise Invalid_argument in get, set, blit_string.
-       Unsure how the CakeML handle out-of-bounds accesses. *)
-  let get s n = Cake.Word8_array.sub s n
-  let set s n c = Cake.Word8_array.update s n c
+  let get s n = try Cake.Word8_array.sub s n
+    with Subscript -> invalid_arg "index out of bounds"
+  let set s n c = try Cake.Word8_array.update s n c
+    with Subscript -> invalid_arg "index out of bounds"
   let blit_string src src_pos dst dst_pos len =
-    Cake.Word8_array.copyVec src src_pos len dst dst_pos
+    if len < 0 || src_pos < 0 || src_pos > Cake.String.size src - len
+       || dst_pos < 0 || dst_pos > length dst - len
+    then invalid_arg "String.blit / Bytes.blit_string"
+    else Cake.Word8_array.copyVec src src_pos len dst dst_pos
   let to_string s = Cake.Word8_array.substring s 0 (length s)
 
   let set_uint64_le b i v =
@@ -268,7 +405,7 @@ module Float = struct
     else if Cake.Double.(>) x y then 1
     else 0
   let of_string s = match Cake.Double.fromString s with
-    | None -> failwith "Float.of_string"
+    | None -> failwith "float_of_string"
     | Some x -> x
   let frexp =
     let bytes = Bytes.create 16 in
@@ -291,12 +428,12 @@ module List = struct
     | Some x -> x
   let nth l i =
     if i < 0 then raise (Invalid_argument "List.nth")
-    else if i >= Cake.List.length l then raise (Failure "List.nth")
+    else if i >= Cake.List.length l then raise (Failure "nth")
     else Cake.List.nth l i
   let for_all f l = Cake.List.all f l
   let iter f xs = Cake.List.app f xs
   let hd = function
-    | [] -> failwith "List.hd"
+    | [] -> failwith "hd"
     | h :: _ -> h
   let rec assoc key = function
     | [] -> raise Not_found
@@ -306,14 +443,27 @@ module List = struct
     | (k, _) :: rest -> k = key || mem_assoc key rest
   let filter f l = Cake.List.filter f l
   let partition f l = Cake.List.partition f l
-  let sort cmp xs = Cake.List.sort (fun x y -> cmp x y < 0) xs
+  let sort cmp xs = Cake.List.sort (fun x y -> cmp x y <= 0) xs
+  let stable_sort cmp xs = sort cmp xs
+  let fast_sort cmp xs = sort cmp xs
   let length xs = Cake.List.length xs
   let map f xs = Cake.List.map f xs
   let rec map2 f xs ys =
     match xs, ys with
     | [], [] -> []
     | x :: xs', y :: ys' -> f x y :: map2 f xs' ys'
-    | _ -> invalid_arg "map2: lists must have equal length"
+    | _ -> invalid_arg "List.map2"
+  let mapi f l = Cake.List.mapi f l
+  let rec fold_left2 f acc l1 l2 =
+    match l1, l2 with
+    | [], [] -> acc
+    | a :: l1', b :: l2' -> fold_left2 f (f acc a b) l1' l2'
+    | _ -> invalid_arg "List.fold_left2"
+  let rec for_all2 p l1 l2 =
+    match l1, l2 with
+    | [], [] -> true
+    | a :: l1', b :: l2' -> p a b && for_all2 p l1' l2'
+    | _ -> invalid_arg "List.for_all2"
   let mem a set = Cake.List.member a set
   let rev xs = Cake.List.rev xs
   let concat xss = Cake.List.concat xss
@@ -323,6 +473,7 @@ module List = struct
         [] -> acc
       | h::t -> aux (h::acc) t in
     aux l2 l1;;
+  let rev_map f l = Cake.List.mapRev f l
   let exists f xs = Cake.List.exists f xs
   let rec compare cmp xs ys =
     match (xs, ys) with
@@ -346,16 +497,65 @@ end;;
 
 module String = struct
   let make n c =
-    if n < 0 then raise (Invalid_argument "String.make")
+    if n < 0 then raise (Invalid_argument "Bytes.create")
     else Cake.String.implode (Cake.List.tabulate n (fun _ -> c))
   let sub s pos len = try Cake.String.substring s pos len
-    with Subscript -> raise (Invalid_argument "String.sub")
+    with Subscript -> raise (Invalid_argument "String.sub / Bytes.sub")
   let get s i = try Cake.String.sub s i
-    with Subscript -> raise (Invalid_argument "String.get")
+    with Subscript -> raise (Invalid_argument "index out of bounds")
   let length s = Cake.String.size s;;
   let compare x y = Candle.ordering_to_int Cake.String.compare x y
   let escaped s = Cake.String.escape_str s
   let concat sep ss = Cake.String.concatWith sep ss
+  let uppercase_ascii s =
+    let up c = let n = Cake.Char.ord c in
+      if n >= 97 && n <= 122 then Cake.Char.chr (n - 32) else c in
+    Cake.String.implode (Cake.List.map up (Cake.String.explode s))
+  (* Searches for a character, with OCaml's exceptions: Not_found when it is
+     absent, Invalid_argument when the start is not a position of the
+     string. Forward searches use CakeML's String.findi. *)
+  let index_from_opt s i c =
+    if i < 0 || i > Cake.String.size s
+    then raise (Invalid_argument "String.index_from_opt / Bytes.index_from_opt")
+    else Cake.String.findi (fun d -> d = c) i s
+  let index_from s i c =
+    if i < 0 || i > Cake.String.size s
+    then raise (Invalid_argument "String.index_from / Bytes.index_from")
+    else match Cake.String.findi (fun d -> d = c) i s with
+      | Some j -> j
+      | None -> raise Not_found
+  let index_opt s c = Cake.String.findi (fun d -> d = c) 0 s
+  let index s c = match index_opt s c with
+    | Some j -> j
+    | None -> raise Not_found
+  let rindex_from_opt s i c =
+    if i < -1 || i >= Cake.String.size s
+    then raise (Invalid_argument "String.rindex_from_opt / Bytes.rindex_from_opt")
+    else
+      let rec back j =
+        if j < 0 then None
+        else if Cake.String.sub s j = c then Some j
+        else back (j - 1) in
+      back i
+  let rindex_from s i c =
+    if i < -1 || i >= Cake.String.size s
+    then raise (Invalid_argument "String.rindex_from / Bytes.rindex_from")
+    else match rindex_from_opt s i c with
+      | Some j -> j
+      | None -> raise Not_found
+  let rindex_opt s c = rindex_from_opt s (Cake.String.size s - 1) c
+  let rindex s c = match rindex_opt s c with
+    | Some j -> j
+    | None -> raise Not_found
+  let contains_from s i c =
+    if i < 0 || i > Cake.String.size s
+    then raise (Invalid_argument "String.contains_from / Bytes.contains_from")
+    else Cake.String.findi (fun d -> d = c) i s <> None
+  let contains s c = index_opt s c <> None
+  let rcontains_from s i c =
+    if i < 0 || i >= Cake.String.size s
+    then raise (Invalid_argument "String.rcontains_from / Bytes.rcontains_from")
+    else rindex_from_opt s i c <> None
   (* TODO Painful use of Word64s which are always boxed; prime candidate for
      writing in Pancake that's embedded, once that's possible. At that point,
      it should probably move to CakeML as well. *)
@@ -369,16 +569,42 @@ module String = struct
 end;;
 
 module Array = struct
-  let make n x = Cake.Array.array n x
+  let make n x =
+    if n < 0 then raise (Invalid_argument "Array.make") else Cake.Array.array n x
   let length a = Cake.Array.length a
   let set a n x = try Cake.Array.update a n x
-    with Subscript -> raise (Invalid_argument "Array.set")
+    with Subscript -> raise (Invalid_argument "index out of bounds")
   let get a n = try Cake.Array.sub a n
-    with Subscript -> raise (Invalid_argument "Array.get")
+    with Subscript -> raise (Invalid_argument "index out of bounds")
   let fold_left f init a = Cake.Array.foldl (fun x y -> f y x) init a
   let of_list l = Cake.Array.fromList l
   let map f a =
     Cake.Array.tabulate (Cake.Array.length a) (fun i -> f (Cake.Array.sub a i))
+  let mapi f a =
+    Cake.Array.tabulate (Cake.Array.length a) (fun i -> f i (Cake.Array.sub a i))
+  let sub a pos len =
+    if pos < 0 || len < 0 || pos > Cake.Array.length a - len
+    then raise (Invalid_argument "Array.sub")
+    else Cake.Array.tabulate len (fun i -> Cake.Array.sub a (pos + i))
+  let init n f =
+    if n < 0 then raise (Invalid_argument "Array.init")
+    else Cake.Array.tabulate n f
+  let iteri f a = Cake.Array.appi f a
+  let iter f a = Cake.Array.app f a
+  (* The exceptions, and one shared array for rows of length 0, are OCaml
+     5.5.2's. *)
+  let make_matrix n m x =
+    if m < 0 then raise (Invalid_argument "Array.make_matrix")
+    else if n < 0 then raise (Invalid_argument "Array.make")
+    else if m = 0 then make n (Cake.Array.fromList [])
+    else init n (fun _ -> make m x)
+  let for_all p a = Cake.Array.all p a
+  let to_list a = Cake.Array.foldr (fun x l -> x :: l) [] a
+  let blit src sp dst dp len =
+    if len < 0 || sp < 0 || sp > Cake.Array.length src - len
+       || dp < 0 || dp > Cake.Array.length dst - len
+    then raise (Invalid_argument "Array.blit")
+    else Cake.Array.copySlice src sp len dst dp
 end;;
 
 module Printexc = struct
@@ -410,22 +636,46 @@ module Random = struct
     else bits () mod bound;;
 end;;
 
+(* A map ordered by compare from each key to its bindings, most recent
+   first, and the number of bindings. A key may be any value except a
+   reference, an array, a Bytes, an exception, a function, the float -0.0 or
+   nan, or a value containing one. Iteration order is compare's, not
+   OCaml's. Hashtbl.hash is not defined. *)
 module Hashtbl = struct
-  type ('a, 'b) t = ('a, 'b) Cake.Hashtable.hashtable
-  (* Note that we additionally need to pass in hash and order to create *)
-  let create size hash order =
-    Cake.Hashtable.empty size hash (Candle.int_to_ordering order)
-  let find tbl x =
-    match Cake.Hashtable.lookup tbl x with
-    | None -> raise Not_found
-    | Some y -> y
-  let replace tbl x y = Cake.Hashtable.insert tbl x y
-  let remove tbl x = Cake.Hashtable.delete tbl x
-  let fold f tbl init =
-    Cake.List.foldl (fun (x,y) acc -> f x y acc) init (Cake.Hashtable.toAscList tbl)
+  type ('a, 'b) t = Hashtbl of ('a, 'b list) Cake.Map.map ref * int ref
+  let _empty () = Cake.Map.empty (Candle.int_to_ordering compare)
+  let create (n: int) = Hashtbl (ref (_empty ()), ref 0)
+  let clear (Hashtbl (m, n)) = m := _empty (); n := 0
+  let reset tbl = clear tbl
+  let copy (Hashtbl (m, n)) = Hashtbl (ref !m, ref !n)
+  let find_all (Hashtbl (m, _)) k =
+    match Cake.Map.lookup !m k with None -> [] | Some vs -> vs
+  let find tbl k =
+    match find_all tbl k with [] -> raise Not_found | v :: _ -> v
+  let find_opt tbl k =
+    match find_all tbl k with [] -> None | v :: _ -> Some v
+  let mem (Hashtbl (m, _)) k = Cake.Map.member k !m
+  let add (Hashtbl (m, n) as tbl) k v =
+    m := Cake.Map.insert !m k (v :: find_all tbl k); n := !n + 1
+  let replace (Hashtbl (m, n) as tbl) k v =
+    match find_all tbl k with
+    | [] -> m := Cake.Map.insert !m k [v]; n := !n + 1
+    | _ :: rest -> m := Cake.Map.insert !m k (v :: rest)
+  let remove (Hashtbl (m, n) as tbl) k =
+    match find_all tbl k with
+    | [] -> ()
+    | [_] -> m := Cake.Map.delete !m k; n := !n - 1
+    | _ :: rest -> m := Cake.Map.insert !m k rest; n := !n - 1
+  let fold f (Hashtbl (m, _)) init =
+    Cake.Map.foldrWithKey
+      (fun k vs acc -> Cake.List.foldl (fun v a -> f k v a) acc vs) init !m
+  let iter f tbl = fold (fun k v () -> f k v) tbl ()
+  let length (Hashtbl (_, n)) = !n
 end;;
 
 module Sys = struct
+  (* Candle cannot delete a file: every call does nothing and leaves the file
+     in place. *)
   let remove (s: string) = print "TODO Sys.remove (noop)\n"
   let command (s: string) =
     let slen = String.length s in
@@ -441,26 +691,258 @@ module Sys = struct
       then raise (Sys_error "Sys.command: no termination status for child")
       else () in
     Cake.Word8.toInt (Bytes.get bytes 1);;
-  let time () =
-    print_endline "TODO Sys.time (always returns 0)";
-    Float.zero;;
+  (* Candle has no clock: every call raises. *)
+  let time () : float = raise (Sys_error "Sys.time: not available");;
+  (* Candle cannot list a directory: every call raises. *)
+  let readdir (d: string) : string array =
+    raise (Sys_error ("Sys.readdir: not available: " ^ d));;
+  (* Candle's runtime always traps Ctrl-C, which raises Interrupt where the
+     running code polls for it. *)
+  let catch_break b =
+    if b then () else failwith "Sys.catch_break false is not supported"
+end;;
+
+(* The contents are the strings added, most recent first, and their total
+   length; contents joins them and keeps the result as the only string. *)
+module Buffer = struct
+  type t = Buffer of string list ref * int ref
+  let create (n: int) = Buffer (ref [], ref 0)
+  let contents (Buffer (ss, _)) =
+    let s = Cake.String.concat (Cake.List.rev !ss) in
+    ss := [s]; s
+  let length (Buffer (_, n)) = !n
+  let clear (Buffer (ss, n)) = ss := []; n := 0
+  let reset b = clear b
+  let add_string (Buffer (ss, n)) s =
+    ss := s :: !ss; n := !n + Cake.String.size s
+  let add_char b c = add_string b (Cake.String.str c)
+end;;
+
+(* The parameters are recorded and returned, but have no effect. The
+   defaults are those of OCaml 5.5.2. compact runs a full collection;
+   CakeML's collector copies, so the heap is compacted. *)
+module Gc = struct
+  type control =
+    { minor_heap_size : int;
+      major_heap_increment : int;
+      space_overhead : int;
+      verbose : int;
+      max_overhead : int;
+      stack_limit : int;
+      allocation_policy : int;
+      window_size : int;
+      custom_major_ratio : int;
+      custom_minor_ratio : int;
+      custom_minor_max_size : int }
+  let _params =
+    ref { minor_heap_size = 262144; major_heap_increment = 0;
+          space_overhead = 120; verbose = 0; max_overhead = 0;
+          stack_limit = 134217728; allocation_policy = 0; window_size = 0;
+          custom_major_ratio = 44; custom_minor_ratio = 100;
+          custom_minor_max_size = 70000 }
+  let get () = !_params
+  let set c = _params := c
+  let compact () = Cake.Runtime.fullGC ()
+end;;
+
+
+
+(* The polymorphic comparisons, from compare, CakeML's primitive comparison.
+   Its order agrees with OCaml's on int, string, char, bool and unit, on
+   tuples, lists and options of these, and on datatypes built from these
+   (without record arguments); hol_type, term and thm qualify. It differs on
+   floats and nums. Each right-hand side uses the integer comparison it
+   replaces. *)
+let (<) x y = compare x y < 0;;
+let (<=) x y = compare x y <= 0;;
+let (>) x y = compare x y > 0;;
+let (>=) x y = compare x y >= 0;;
+let min x y = if x <= y then x else y;;
+let max x y = if x >= y then x else y;;
+
+module Candle = struct
+  include Candle
+
+  (* Operations of OCaml's Map.S over CakeML's Map. A map carries its key
+     order and None is the empty map, so a functor application Map.Make(K)
+     becomes a struct that includes Candle.Map_make and binds
+       type 'a t = (K.t, 'a) Candle.Map_make.map
+       let empty = Candle.Map_make.Map (K.compare, None)
+     Operations on two maps require both to have the same order, as maps from
+     one functor application do. Operations not listed here are not defined. *)
+  module Map_make = struct
+    type ('k, 'a) map = Map of ('k -> 'k -> int) * ('k, 'a) Cake.Map.map option
+
+    let _make cmp t = if Cake.Map.null t then Map (cmp, None) else Map (cmp, Some t)
+    let _tree (Map (cmp, t)) =
+      match t with
+      | Some t -> t
+      | None -> Cake.Map.empty (Candle.int_to_ordering cmp)
+
+    let is_empty (Map (_, t)) = match t with None -> true | Some _ -> false
+    let cardinal (Map (_, t)) = match t with None -> 0 | Some t -> Cake.Map.size t
+    let find_opt x (Map (_, t)) =
+      match t with None -> None | Some t -> Cake.Map.lookup t x
+    let find x m =
+      match find_opt x m with Some d -> d | None -> raise Not_found
+    let mem x (Map (_, t)) =
+      match t with None -> false | Some t -> Cake.Map.member x t
+    let add x data (Map (cmp, _) as m) =
+      match find_opt x m with
+      | Some d when d == data -> m
+      | _ -> Map (cmp, Some (Cake.Map.insert (_tree m) x data))
+    let remove x (Map (cmp, t) as m) =
+      match t with
+      | Some t when Cake.Map.member x t -> _make cmp (Cake.Map.delete t x)
+      | _ -> m
+    let bindings (Map (_, t)) =
+      match t with None -> [] | Some t -> Cake.Map.toAscList t
+    let union f m1 m2 =
+      let merge_in acc (k, v) combine =
+        match find_opt k acc with
+        | None -> add k v acc
+        | Some w ->
+            (match combine k w v with
+             | None -> remove k acc
+             | Some d -> add k d acc) in
+      if cardinal m2 <= cardinal m1 then
+        List.fold_left (fun acc kv -> merge_in acc kv f) m1 (bindings m2)
+      else
+        List.fold_left (fun acc kv -> merge_in acc kv (fun k v1 v2 -> f k v2 v1))
+          m2 (bindings m1)
+    let fold f m acc =
+      List.fold_left (fun acc (k, v) -> f k v acc) acc (bindings m)
+    let filter p (Map (cmp, _) as m) =
+      let m' = fold (fun k v acc -> if p k v then add k v acc else acc) m (Map (cmp, None)) in
+      if cardinal m' = cardinal m then m else m'
+    let map f (Map (cmp, _) as m) =
+      fold (fun k v acc -> add k (f v) acc) m (Map (cmp, None))
+    let exists p (Map (_, t)) =
+      match t with None -> false | Some t -> Cake.Map.exists p t
+    let for_all p (Map (_, t)) =
+      match t with None -> true | Some t -> Cake.Map.all p t
+    let merge f (Map (cmp, _) as m1) m2 =
+      let rec keys l1 l2 =
+        match l1, l2 with
+        | [], l -> List.map fst l
+        | l, [] -> List.map fst l
+        | (k1, _) :: r1, (k2, _) :: r2 ->
+            let c = cmp k1 k2 in
+            if c < 0 then k1 :: keys r1 l2
+            else if c > 0 then k2 :: keys l1 r2
+            else k1 :: keys r1 r2 in
+      List.fold_left (fun acc k ->
+          match f k (find_opt k m1) (find_opt k m2) with
+          | Some d -> add k d acc
+          | None -> acc)
+        (Map (cmp, None)) (keys (bindings m1) (bindings m2))
+  end
+
+  (* Operations of OCaml's Set.S, as Map_make with unit data; a functor
+     application Set.Make(K) becomes a struct that includes Candle.Set_make
+     and binds
+       type t = K.t Candle.Set_make.set
+       let empty = Candle.Set_make.empty_with K.compare
+     Operations on two sets require both to have the same order. choose gives
+     the least element, and compare orders sets lexicographically by their
+     elements in increasing order. Operations not listed here are not
+     defined. *)
+  module Set_make = struct
+    type 'k set = Set of ('k, unit) Map_make.map
+
+    let empty_with cmp = Set (Map_make.Map (cmp, None))
+    let is_empty (Set m) = Map_make.is_empty m
+    let cardinal (Set m) = Map_make.cardinal m
+    let mem x (Set m) = Map_make.mem x m
+    let add x (Set m as s) = if Map_make.mem x m then s else Set (Map_make.add x () m)
+    let remove x (Set m as s) = if Map_make.mem x m then Set (Map_make.remove x m) else s
+    let elements (Set m) = List.map fst (Map_make.bindings m)
+    let fold f s acc = List.fold_left (fun acc x -> f x acc) acc (elements s)
+    let exists p s = List.exists p (elements s)
+    let for_all p s = List.for_all p (elements s)
+    let union (Set m1) (Set m2) = Set (Map_make.union (fun _ _ _ -> Some ()) m1 m2)
+    let filter p (Set m as s) =
+      let m' = Map_make.filter (fun x _ -> p x) m in
+      if m' == m then s else Set m'
+    let inter s1 s2 = filter (fun x -> mem x s2) s1
+    let diff s1 s2 = filter (fun x -> not (mem x s2)) s1
+    let subset s1 s2 = for_all (fun x -> mem x s2) s1
+    let choose s = match elements s with x :: _ -> x | [] -> raise Not_found
+    let compare (Set (Map_make.Map (cmp, _)) as s1) s2 =
+      let rec lex l1 l2 =
+        match l1, l2 with
+        | [], [] -> 0
+        | [], _ -> -1
+        | _, [] -> 1
+        | x :: r1, y :: r2 -> let c = cmp x y in if c <> 0 then c else lex r1 r2 in
+      lex (elements s1) (elements s2)
+    let equal s1 s2 = compare s1 s2 = 0
+  end
+end;;
+
+module Candle = struct
+  include Candle
+
+  (* Whether the file s can be opened for reading. *)
+  let file_readable s =
+    try close_in (open_in s); true with Sys_error _ -> false
+
+  (* The names Filename.temp_file tries, from a state of its own, apart from
+     Random's. The state is not seeded, so every process tries the same
+     names in the same order. *)
+  let temp_name_state = ref 0
+  let next_temp_name prefix suffix =
+    temp_name_state := (!temp_name_state * 1103515245 + 12345) mod 2147483648;
+    let digit d = Cake.String.str (Cake.String.sub "0123456789abcdef" d) in
+    let rec hex k n acc =
+      if k = 0 then acc else hex (k - 1) (n / 16) (digit (n mod 16) ^ acc) in
+    prefix ^ hex 6 (!temp_name_state / 128) "" ^ suffix
+
+  (* x with p digits after the point, as printf's %.pf: the exact binary
+     value of x, rounded to nearest with ties to even. *)
+  let format_fixed p x =
+    let w = Cake.Double.toWord x in
+    let bits k n = Cake.Word64.toInt (Cake.Word64.andb
+      (Cake.Word64.(>>) w (Cake.Word64.fromInt k)) (Cake.Word64.fromInt n)) in
+    let neg = bits 63 1 = 1 and e = bits 52 2047
+    and f = bits 0 4503599627370495 in
+    if e = 2047 then (if neg then "-" else "") ^ (if f <> 0 then "nan" else "inf")
+    else
+      let rec pow b k = if k = 0 then 1 else b * pow b (k - 1) in
+      let m = if e = 0 then f else f + 4503599627370496 in
+      let ex = (if e = 0 then 1 else e) - 1075 in
+      let scaled = m * pow 10 p in
+      let n =
+        if ex >= 0 then scaled * pow 2 ex
+        else
+          let d = pow 2 (0 - ex) in
+          let q = scaled / d and r = scaled mod d in
+          if 2 * r > d || (2 * r = d && q mod 2 = 1) then q + 1 else q in
+      let unit = pow 10 p in
+      let fp = string_of_int (n mod unit) in
+      (if neg then "-" else "") ^ string_of_int (n / unit) ^
+      (if p = 0 then ""
+       else "." ^ String.make (p - String.length fp) '0' ^ fp)
 end;;
 
 module Filename = struct
-  let get_temp_dir_name () =
-    print_endline "TODO Filename.get_temp_dir_name (always returns /tmp/)";
-    "/tmp/"
+  let is_relative s = String.length s = 0 || String.get s 0 <> '/'
+  let concat dir file =
+    let n = String.length dir in
+    if n = 0 || String.get dir (n - 1) = '/' then dir ^ file
+    else dir ^ "/" ^ file
+  (* Creates the file in /tmp whatever TMPDIR says, by a check and then a
+     non-exclusive creation, with open_out's permissions. *)
   let temp_file prefix suffix =
-    print_endline "TODO Filename.temp_file (just concats temp dir, prefix, suffix)";
-    get_temp_dir_name () ^ prefix ^ suffix
-
-  (* Taken from OCaml stdlib/filename.ml. Licensed under LGPL.
-     Where applicable, takes the Unix variants of definitions. *)
-  let dir_sep = "/"
-  let is_dir_sep s i = s.[i] = '/'
-  let concat dirname filename =
-    let l = String.length dirname in
-    if l = 0 || is_dir_sep dirname (l-1)
-    then dirname ^ filename
-    else dirname ^ dir_sep ^ filename
+    let rec attempt k =
+      if k >= 1000 then
+        raise (Sys_error "Filename.temp_file: cannot create a file in /tmp")
+      else
+        let name = concat "/tmp" (Candle.next_temp_name prefix suffix) in
+        if Candle.file_readable name then attempt (k + 1)
+        else
+          (try close_out (open_out name); name
+           with Text_io.Bad_file_name -> attempt (k + 1)) in
+    attempt 0
 end;;
+

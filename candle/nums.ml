@@ -1,6 +1,7 @@
 (*
-  This module attempts to provide a compatibility interface for the
-  OCaml num library, which HOL Light uses.
+  HOL Light's Num: the interface of the OCaml num library, with the
+  behaviour of HOL Light's bignum_zarith.ml, the backend HOL Light builds
+  with on OCaml 4.14 and 5, except where a definition says otherwise.
  *)
 
 module type NUM = sig
@@ -49,8 +50,7 @@ module type NUM = sig
 
   val min_num : num -> num -> num
   val max_num : num -> num -> num
-  val compare : num -> num -> int
-  val gcd_num : num -> num -> num
+  val compare_num : num -> num -> int
 
   val ( **/) : num -> num -> num
   val power_num : num -> num -> num
@@ -70,6 +70,20 @@ let pp_num n =
   | Rat r -> pp_rat r
 ;;
 
+module Candle = struct
+  include Candle
+  (* The normal form of a num: a rational with denominator 1 is an Int. *)
+  let num_fix n =
+    match n with
+    | Int i -> n
+    | Rat r ->
+        if Cake.Rat.denominator r = 1 then
+          Int (Cake.Rat.numerator r)
+        else if Cake.Rat.denominator r = 0 then
+          failwith "num_fix: division by zero"
+        else n
+end;;
+
 module Num (* : NUM*) = struct
 
 type num = num;;
@@ -86,17 +100,6 @@ let numerator n =
   | Rat r -> Int (Cake.Rat.numerator r)
 ;;
 
-let num_fix n =
-  match n with
-  | Int i -> n
-  | Rat r ->
-      if Cake.Rat.denominator r = 1 then
-        Int (Cake.Rat.numerator r)
-      else if Cake.Rat.denominator r = 0 then
-        failwith "num_fix: division by zero"
-      else n
-;;
-
 let abs_num n =
   match n with
   | Int i -> Int (abs i)
@@ -111,13 +114,13 @@ let sign_num n =
   | Rat r -> sign (Cake.Rat.numerator r)
 ;;
 
-(* The Rat type operations normalize results *)
-let norm n = num_fix n
-;;
-
 let num_of_int i = Int i
 ;;
 
+(* A rational is truncated toward zero, as by Q.to_int in HOL Light's
+   bignum_zarith.ml, the backend HOL Light builds with on OCaml 4.14 and 5.
+   Candle's int is unbounded, so a value beyond 63 bits is returned where
+   bignum_zarith.ml fails with "Z.Overflow". *)
 let int_of_num n =
   match n with
   | Int i -> i
@@ -133,20 +136,24 @@ let string_of_num n =
       string_of_int n ^ "/" ^ string_of_int d
 ;;
 
+(* The numerator and denominator are converted separately, so the result is
+   not correctly rounded, and is wrong (inf, nan, or a finite value) when
+   either is beyond the range of a double. *)
 let float_of_num n =
   match n with
   | Int i -> Cake.Double.fromInt i
   | Rat r ->
-     (* TODO This is probably a terrible way of doing it in terms of
-          precision *)
       let n = Cake.Double.fromInt (Cake.Rat.numerator r) in
       let d = Cake.Double.fromInt (Cake.Rat.denominator r) in
       Cake.Double.(/) n d
 ;;
 
+(* Reads an integer with CakeML's Int.fromString, which differs from
+   bignum_zarith.ml's Z.of_string on signs ("~5"), base prefixes ("0x10"),
+   underscores ("1_000") and "". *)
 let num_of_string s =
   match Cake.Int.fromString s with
-  | None -> failwith "num_of_string: not an integer"
+  | None -> failwith "num_of_string"
   | Some i -> Int i
 ;;
 
@@ -163,7 +170,7 @@ let (+/) x y =
   | Rat r, Int i -> Rat (Cake.Rat.(+) r (Cake.Rat.fromInt i))
   | Rat i, Rat j -> Rat (Cake.Rat.(+) i j)
 ;;
-let (+/) x y = num_fix (x +/ y);;
+let (+/) x y = Candle.num_fix (x +/ y);;
 let add_num = (+/);;
 
 let (-/) x y =
@@ -173,7 +180,7 @@ let (-/) x y =
   | Rat r, Int i -> Rat (Cake.Rat.(-) r (Cake.Rat.fromInt i))
   | Rat i, Rat j -> Rat (Cake.Rat.(-) i j)
 ;;
-let (-/) x y = num_fix (x -/ y);;
+let (-/) x y = Candle.num_fix (x -/ y);;
 let sub_num = (-/);;
 
 let ( */) x y =
@@ -183,30 +190,32 @@ let ( */) x y =
   | Rat r, Int i -> Rat (Cake.Rat.( * ) r (Cake.Rat.fromInt i))
   | Rat i, Rat j -> Rat (Cake.Rat.( * ) i j)
 ;;
-let ( */) x y = num_fix (x */ y);;
+let ( */) x y = Candle.num_fix (x */ y);;
 let mul_num = ( */);;
 
+(* A zero divisor fails, with the messages of the num library (HOL Light's
+   backend before OCaml 4.14); bignum_zarith.ml returns an infinite or
+   undefined rational instead. *)
 let (//) x y =
   match x, y with
+  | Int _, Int 0 -> failwith "create_ratio infinite or undefined rational number"
+  | Rat _, Int 0 -> failwith "inverse_ratio infinite or undefined rational number"
   | Int i, Int j -> Rat (Cake.Rat.(/) (Cake.Rat.fromInt i) (Cake.Rat.fromInt j))
   | Int i, Rat r -> Rat (Cake.Rat.(/) (Cake.Rat.fromInt i) r)
   | Rat r, Int i -> Rat (Cake.Rat.(/) r (Cake.Rat.fromInt i))
   | Rat i, Rat j -> Rat (Cake.Rat.(/) i j)
 ;;
-let (//) x y = num_fix (x // y);;
+let (//) x y = Candle.num_fix (x // y);;
 let div_num = (//);;
 
+(* Euclidean division (the remainder is never negative) of the arguments
+   truncated toward zero, as bignum_zarith.ml's quo_num and mod_num: the
+   quotient and remainder of floored division by |j|, the quotient negated
+   for a negative divisor. *)
 let quo_num x y =
-  match x, y with
-  | Int i, Int j ->
-      let q = i / j in
-      let r = i mod j in
-      Int (if r >= 0 then q else if j > 0 then q - 1 else q + 1)
-  | Int _, Rat _ ->
-      let y = abs_num y in
-      Int (int_of_num (x // y))
-  | _ ->
-      Int (int_of_num (x // y))
+  let i = int_of_num x and j = int_of_num y in
+  if j = 0 then raise Division_by_zero
+  else Int (if j > 0 then Cake.Int.div i j else ~-(Cake.Int.div i (~-j)))
 ;;
 
 let is_integer_num n =
@@ -215,11 +224,9 @@ let is_integer_num n =
   | _ -> false;;
 
 let mod_num x y =
-  match x, y with
-  | Int i, Int j ->
-      let r = i mod j in
-      Int (if r >= 0 then r else if j > 0 then r + j else r - j)
-  | _ -> x -/ (y */ quo_num x y)
+  let i = int_of_num x and j = int_of_num y in
+  if j = 0 then raise Division_by_zero
+  else Int (Cake.Int.(mod) i (abs j))
 ;;
 
 let power_num b e =
@@ -231,6 +238,11 @@ let power_num b e =
            p */ p in
   let n = int_of_num e in
   if n >= 0 then pow b n
+  (* Zero to a negative power fails, where bignum_zarith.ml returns an
+     infinite rational. An exponent beyond 63 bits is used as it is, where
+     bignum_zarith.ml fails with "Z.Overflow". *)
+  else if b = Int 0 then
+    failwith "create_normalized_ratio infinite or undefined rational number"
   else (Int 1) // pow b (~- n)
 ;;
 
@@ -262,7 +274,7 @@ let ceiling_num n =
   | Rat r -> Int (Cake.Rat.ceiling r)
 ;;
 
-let compare x y =
+let compare_num x y =
   let rat_compare x y =
     if Cake.Rat.(<) x y then -1 else if Cake.Rat.(>) x y then 1 else 0 in
   match x, y with
@@ -272,12 +284,12 @@ let compare x y =
   | Rat i, Rat j -> rat_compare i j
 ;;
 
-let ( </) x y = compare x y < 0;;
-let ( <=/) x y = compare x y <= 0;;
-let ( >/) x y = compare x y > 0;;
-let ( >=/) x y = compare x y >= 0;;
-let ( =/) x y = compare x y = 0;;
-let ( <>/) x y = compare x y <> 0;;
+let ( </) x y = compare_num x y < 0;;
+let ( <=/) x y = compare_num x y <= 0;;
+let ( >/) x y = compare_num x y > 0;;
+let ( >=/) x y = compare_num x y >= 0;;
+let ( =/) x y = compare_num x y = 0;;
+let ( <>/) x y = compare_num x y <> 0;;
 
 let lt_num = ( </);;
 let le_num = ( <=/);;
@@ -287,66 +299,7 @@ let eq_num = ( =/);;
 
 let min_num x y = if x <=/ y then x else y;;
 let max_num x y = if x >=/ y then x else y;;
-let gcd_num x y =
-  match x, y with
-  | Int i, Int j -> Int (abs (Cake.Int.gcd i j))
-;;
 
-let succ_num n = Int 1 +/ n;;
+let succ_num n = Int (int_of_num n + 1);;
 
 end;; (* struct *)
-
-(* There's no 'open': *)
-
-let num_of_int = Num.num_of_int;;
-let int_of_num = Num.int_of_num;;
-let string_of_num = Num.string_of_num;;
-let float_of_num = Num.float_of_num;;
-let num_of_string = Num.num_of_string;;
-let denominator = Num.denominator;;
-let numerator = Num.numerator;;
-let minus_num = Num.minus_num;;
-let abs_num = Num.abs_num;;
-let floor_num = Num.floor_num;;
-let round_num = Num.round_num;;
-let ceiling_num = Num.ceiling_num;;
-
-let ( +/ ) = Num.( +/);;
-let ( -/ ) = Num.( -/);;
-let ( */ ) = Num.( */);;
-let ( // ) = Num.( //);;
-
-let add_num = Num.add_num ;;
-let sub_num = Num.sub_num ;;
-let mul_num = Num.mul_num ;;
-let div_num = Num.div_num ;;
-
-(* These operations are for integers (unit denominator) *)
-
-let quo_num = Num.quo_num;;
-let mod_num = Num.mod_num;;
-
-let ( </ ) = Num.( </);;
-let ( >/ ) = Num.( >/);;
-let ( <=/ ) = Num.( <=/);;
-let ( >=/ ) = Num.( >=/);;
-let ( =/ ) = Num.( =/);;
-let ( <>/ ) = Num.( <>/);;
-
-let lt_num = Num.lt_num;;
-let le_num = Num.le_num;;
-let gt_num = Num.gt_num;;
-let ge_num = Num.ge_num;;
-let eq_num = Num.eq_num;;
-
-let min_num = Num.min_num;;
-let max_num = Num.max_num;;
-let compare = Num.compare;;
-let gcd_num = Num.gcd_num;;
-
-let ( **/) = Num.( **/);;
-let power_num = Num.power_num;;
-
-let is_integer_num = Num.is_integer_num;;
-
-let succ_num = Num.succ_num;;

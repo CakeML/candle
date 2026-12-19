@@ -126,7 +126,7 @@ let (INSTANTIATE : instantiation->thm->thm) =
     let ith = if tyin = [] then th else INST_TYPE tyin th in
     if tmin = [] then ith else
     let tth = INST tmin ith in
-    if hyp tth = hyp th then
+    if compare (hyp tth) (hyp th) = 0 then
       if bcs = [] then tth else
       try let eth = HO_BETAS bcs (concl ith) (concl tth) in
           EQ_MP eth tth
@@ -162,36 +162,35 @@ let (INSTANTIATE_ALL : instantiation->thm->thm) =
 (* the term after abstracting out the pattern instances) but it'd be slower. *)
 (* ------------------------------------------------------------------------- *)
 
-(* OA: could not get this to type check as one declaration; don't know why *)
-
+let (term_match:term list -> term -> term -> instantiation) =
   let safe_inserta ((y,x) as n) l =
     try let z = rev_assoc x l in
         if aconv y z then l else failwith "safe_inserta"
-    with Failure "find" -> n::l ;;
+    with Failure "find" -> n::l in
 
   let safe_insert ((y,x) as n) l =
     try let z = rev_assoc x l in
-        if y = z then l else failwith "safe_insert"
-    with Failure "find" -> n::l ;;
+        if compare y z = 0 then l else failwith "safe_insert"
+    with Failure "find" -> n::l in
 
-  let mk_dummy =
-    let name = fst(dest_var(genvar aty)) in
-    fun ty -> mk_var(name,ty) ;;
+  (* The pairs of dummy variables record the matchings of types; the empty   *)
+  (* name, which no pattern variable has, keeps them apart from the others.  *)
+  let mk_dummy ty = mk_var("",ty) in
 
   let rec term_pmatch lconsts env vtm ctm ((insts,homs) as sofar) =
     match (vtm,ctm) with
       Var(_,_),_ ->
        (try let ctm' = rev_assoc vtm env in
-            if ctm' = ctm then sofar
+            if compare ctm' ctm = 0 then sofar
             else failwith "term_pmatch"
         with Failure "find" ->
             if mem vtm lconsts then
-              if ctm = vtm then sofar
+              if compare ctm vtm = 0 then sofar
               else failwith "term_pmatch: can't instantiate local constant"
             else safe_inserta (ctm,vtm) insts,homs)
     | Const(vname,vty),Const(cname,cty) ->
-        if vname = cname then
-          if vty = cty then sofar
+        if compare vname cname = 0 then
+          if compare vty cty = 0 then sofar
           else safe_insert (mk_dummy cty,mk_dummy vty) insts,homs
         else failwith "term_pmatch"
     | Abs(vv,vbod),Abs(cv,cbod) ->
@@ -204,17 +203,17 @@ let (INSTANTIATE_ALL : instantiation->thm->thm) =
                        not (can (rev_assoc vhop) env) then
         let vty = type_of vtm and cty = type_of ctm in
         let insts' =
-          if vty = cty then insts
+          if compare vty cty = 0 then insts
           else safe_insert (mk_dummy cty,mk_dummy vty) insts in
         (insts',(env,ctm,vtm)::homs)
       else
         let lv,rv = dest_comb vtm
         and lc,rc = dest_comb ctm in
         let sofar' = term_pmatch lconsts env lv lc sofar in
-        term_pmatch lconsts env rv rc sofar' ;;
+        term_pmatch lconsts env rv rc sofar' in
 
   let get_type_insts insts =
-    itlist (fun (t,x) -> type_match (snd(dest_var x)) (type_of t)) insts ;;
+    itlist (fun (t,x) -> type_match (snd(dest_var x)) (type_of t)) insts in
 
   let separate_insts insts =
       let realinsts,patterns = partition (is_var o snd) insts in
@@ -231,14 +230,14 @@ let (INSTANTIATE_ALL : instantiation->thm->thm) =
       mapfilter (fun (t,x) ->
         let x' = let xn,xty = dest_var x in
                  mk_var(xn,type_subst tyins xty) in
-        if t = x' then fail() else (t,x')) realinsts,
-      tyins ;;
+        if compare t x' = 0 then fail() else (t,x')) realinsts,
+      tyins in
 
   let rec term_homatch lconsts tyins (insts,homs) =
     if homs = [] then insts else
     let (env,ctm,vtm) = hd homs in
     if is_var vtm then
-      if ctm = vtm
+      if compare ctm vtm = 0
        then term_homatch lconsts tyins (insts,tl homs) else
       let newtyins = safe_insert (type_of ctm,snd(dest_var vtm)) tyins
       and newinsts = (ctm,vtm)::insts in
@@ -256,11 +255,17 @@ let (INSTANTIATE_ALL : instantiation->thm->thm) =
         let vhop' = inst_fn vhop in
         let ni =
           let chop,cargs = strip_comb ctm in
-          if cargs = pats then
-            if chop = vhop
+          if compare cargs pats = 0 then
+            if compare chop vhop = 0
             then insts else safe_inserta (chop,vhop) insts else
-          let ginsts = map
-            (fun p -> (if is_var p then p else genvar(type_of p)),p) pats in
+          let ginsts =
+            if forall is_var pats then map (fun p -> p,p) pats else
+            let rec mk n ps =
+              match ps with
+                [] -> []
+              | p::ops -> if is_var p then (p,p)::mk n ops
+                          else (mk_genvar(n,type_of p),p)::mk (n + 1) ops in
+            mk (genvar_index (ctm::pats)) pats in
           let ctm' = subst ginsts ctm
           and gvs = map fst ginsts in
           let abstm = list_mk_abs(gvs,ctm') in
@@ -274,9 +279,8 @@ let (INSTANTIATE_ALL : instantiation->thm->thm) =
         let pinsts_homs' =
           term_pmatch lconsts env rv rc (insts,(env,lc,lv)::(tl homs)) in
         let tyins' = get_type_insts (fst pinsts_homs') [] in
-        term_homatch lconsts tyins' pinsts_homs' ;;
+        term_homatch lconsts tyins' pinsts_homs' in
 
-let (term_match:term list -> term -> term -> instantiation) =
   fun lconsts vtm ctm ->
     let pinsts_homs = term_pmatch lconsts [] vtm ctm ([],[]) in
     let tyins = get_type_insts (fst pinsts_homs) [] in
@@ -325,8 +329,8 @@ let (term_unify:term list -> term -> term -> instantiation) =
 (* Unification of types.                                                     *)
 (* ------------------------------------------------------------------------- *)
 
-let (type_unify : hol_type -> hol_type -> (hol_type * hol_type) list
-                 -> (hol_type * hol_type) list) =
+let type_unify : hol_type -> hol_type -> (hol_type * hol_type) list
+                 -> (hol_type * hol_type) list =
   let augment1 sofar (s,x) =
     let s' = type_subst sofar s in
     if occurs_in x s' && not (s = x) then failwith "type_unify: augment1"
@@ -361,7 +365,7 @@ let (type_unify : hol_type -> hol_type -> (hol_type * hol_type) list
 (* Unification of terms and their types together.                            *)
 (* ------------------------------------------------------------------------- *)
 
-let (term_type_unify : term -> term -> instantiation -> instantiation) =
+let term_type_unify : term -> term -> instantiation -> instantiation =
   let augment_tyinsts (s, t) tyinsts =
     let sty = type_of (inst tyinsts s)
     and tty = type_of (inst tyinsts t) in
@@ -381,7 +385,7 @@ let (term_type_unify : term -> term -> instantiation -> instantiation) =
     if t' = v' then sofar'
     else if vfree_in v' t' then failwith "term_unify: augment_insts"
     else raw_augment_insts (t',v') sofar' in
-  let rec unify tm1 tm2 ((tminsts, tyinsts) as sofar) =
+  let rec unify tm1 tm2 (tminsts, tyinsts as sofar) =
     if tm1 = tm2 then sofar
     else if is_var tm1 then
       try let tm1' = rev_assoc tm1 tminsts in
@@ -456,34 +460,36 @@ let PART_MATCH,GEN_PART_MATCH =
     let sth = SPEC_ALL th in
     let bod = concl sth in
     let pbod = partfn bod in
-    let lconsts = intersect (frees (concl th)) (freesl(hyp th)) in
+    let lconsts = if hyp th = [] then []
+                  else intersect (frees (concl th)) (freesl(hyp th)) in
     fun tm ->
       let bvms = match_bvs tm pbod [] in
       let abod = deep_alpha bvms bod in
-      let ath = EQ_MP (ALPHA bod abod) sth in
+      let ath = if bvms = [] then sth else EQ_MP (ALPHA bod abod) sth in
       let insts = term_match lconsts (partfn abod) tm in
       let fth = INSTANTIATE insts ath in
       if hyp fth <> hyp ath then failwith "PART_MATCH: instantiated hyps" else
       let tm' = partfn (concl fth) in
-      if tm' = tm then fth else
+      if compare tm' tm = 0 then fth else
       try SUBS[ALPHA tm' tm] fth
       with Failure _ -> failwith "PART_MATCH: Sanity check failure"
   and GEN_PART_MATCH partfn th =
     let sth = SPEC_ALL th in
     let bod = concl sth in
     let pbod = partfn bod in
-    let lconsts = intersect (frees (concl th)) (freesl(hyp th)) in
+    let lconsts = if hyp th = [] then []
+                  else intersect (frees (concl th)) (freesl(hyp th)) in
     let fvs = subtract (subtract (frees bod) (frees pbod)) lconsts in
     fun tm ->
       let bvms = match_bvs tm pbod [] in
       let abod = deep_alpha bvms bod in
-      let ath = EQ_MP (ALPHA bod abod) sth in
+      let ath = if bvms = [] then sth else EQ_MP (ALPHA bod abod) sth in
       let insts = term_match lconsts (partfn abod) tm in
       let eth = INSTANTIATE insts (GENL fvs ath) in
       let fth = itlist (fun v th -> snd(SPEC_VAR th)) fvs eth in
       if hyp fth <> hyp ath then failwith "PART_MATCH: instantiated hyps" else
       let tm' = partfn (concl fth) in
-      if tm' = tm then fth else
+      if compare tm' tm = 0 then fth else
       try SUBS[ALPHA tm' tm] fth
       with Failure _ -> failwith "PART_MATCH: Sanity check failure" in
   PART_MATCH,GEN_PART_MATCH;;
@@ -531,9 +537,13 @@ let HIGHER_REWRITE_CONV =
            with Failure _ -> RATOR_CONV lconv)
       with Failure _ -> RAND_CONV (free_beta v r) in
     free_beta in
+  (* The free variables of each theorem are renamed to variables _vn that    *)
+  (* are numbered apart from its other variables. As a term may still have   *)
+  (* variables with those names, the predicate and the pattern variables     *)
+  (* are then instantiated simultaneously, by a single INST.                 *)
   let GINST th =
     let fvs = subtract (frees(concl th)) (freesl (hyp th)) in
-    let gvs = map (genvar o type_of) fvs in
+    let gvs = genvars (concl th::hyp th) (map type_of fvs) in
     INST (zip gvs fvs) th in
   fun ths ->
     let thl = map (GINST o SPEC_ALL) ths in
@@ -553,10 +563,10 @@ let HIGHER_REWRITE_CONV =
       let pat = hd(look_fn stm) in
       let _,tmin,tyin = term_match [] pat stm in
       let pred,(th,beta_fn) = assoc pat ass_list in
-      let gv = genvar(type_of stm) in
+      let gv = mk_genvar(genvar_index [tm],type_of stm) in
       let abs = mk_abs(gv,subst[gv,stm] tm) in
       let _,tmin0,tyin0 = term_match [] pred abs in
-      CONV_RULE beta_fn (INST tmin (INST tmin0 (INST_TYPE tyin0 th)));;
+      CONV_RULE beta_fn (INST (tmin0 @ tmin) (INST_TYPE tyin0 th));;
 
 (* ------------------------------------------------------------------------- *)
 (* Derived principle of definition justifying |- c x1 .. xn = t[x1,..,xn]    *)

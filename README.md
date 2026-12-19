@@ -2,15 +2,14 @@
 
 This repository contains the Candle theorem prover sources. The repository is a
 fork of John Harrison's HOL Light sources (based on the commit
-e960dd0f636c36d48f79664c7cf11a59ba6f66a3), which are available in the repository
+18bf208633d206f69a63d7691630ed5ade0626fb), which are available in the repository
 here: [https://github.com/jrh13/hol-light](https://github.com/jrh13/hol-light).
 The original README of this repository can be found [here](README.hol-light).
 
-This repository differs from the original HOL Light repository in that some
-files have been patched to work with the Candle theorem prover. It also contains
-some custom ML source files required to run Candle (these carry the prefix
-candle_ in their filenames). The patches are stored under
-[candle_patches/](candle_patches/).
+This repository differs from the original HOL Light repository in that a few
+files have been patched to work with the Candle theorem prover. The files
+required to run Candle, including its OCaml compatibility layer and its OCaml
+parser, are in [candle/](candle/).
 
 - The CakeML project homepage: [www.cakeml.org](www.cakeml.org)
 - The Candle homepage:         [www.cakeml.org/candle](www.cakeml.org/candle)
@@ -21,16 +20,16 @@ candle_ in their filenames). The patches are stored under
   end-to-end soundness result which encompasses the entire theorem proving system.
   Read our ITP'22 paper on Candle for more information: [Candle: A Verified Implementation of HOL Light](https://drops.dagstuhl.de/opus/volltexte/2022/16712/pdf/LIPIcs-ITP-2022-3.pdf).
 - Candle comes with a fast in-logic computation primitive: see
-  [candle_compute.ml](candle_compute.ml) and
-  [compute_examples.ml](compute_examples.ml) for examples.
+  [candle/compute.ml](candle/compute.ml).
 
 # Requirements and Installation
 
 Candle requires the CakeML compiler. The latest release of the compiler can be
 found [here](https://github.com/CakeML/cakeml/releases).
 
-The CakeML compiler requires a x86_64 Linux machine with a C compiler and make.
-The CakeML compiler assembly stubs need to be modified to work with Candle.
+The CakeML compiler requires an x86_64 or AArch64 machine running Linux or
+macOS, with a C compiler and make.
+The CakeML compiler's C runtime (`basis_ffi.c`) needs a patch to work with Candle.
 Please see [build-instructions.sh](build-instructions.sh) for instructions on
 how to do this. You can also run
 
@@ -50,25 +49,28 @@ into the REPL.
 
 # Compatibility and Porting
 
-Candle supports much (but not all) of the HOL Light 'base' theories and scripts.
-See [hol.ml](hol.ml) for a list of the files that are loaded by Candle. Notable
-omissions are:
-
-- the help system
-- the theorem database
-- connection-based automation
+Candle loads all of HOL Light's core ([hol_lib.ml](hol_lib.ml)), the help
+system and the theorem database; see [candle/hol.ml](candle/hol.ml), which
+Candle loads in place of [hol.ml](hol.ml). `help` itself fails, since Candle
+cannot list a directory (`Sys.readdir` raises).
 
 Most proof scripts that contain tactic proofs will be accepted by Candle with no
 changes. However, because Candle runs on CakeML (not OCaml), there are some
 things that Candle does differently, notably:
 
-- CakeML does not support let-polymorphism.
-- There is no polymorphic comparison (Pervasives.compare). However, most types
-  can be compared for equality using the standard operator (=). Other uses
-  require changing your code to use type-specific comparison functions. See e.g.
-  setify in lib.ml.
-- Pointer equality does not work. There is a stub for (==) in Candle that always
-  evaluates to false.
-- Expression-level modules and functors are not supported, nor is the 'open'
-  declaration.
+- CakeML does not generalise a function defined by a local `let`, so it cannot
+  be used at two types. Candle generalises the local `let`s that begin the
+  right side of a top-level `let`, when they define values such as functions
+  and the expression after them is also such a value.
+- The polymorphic comparison `compare`, and `<`, `<=`, `>`, `>=`, `min` and
+  `max` built on it, is CakeML's. Its order agrees with OCaml's on integers,
+  strings, characters, booleans, unit, and tuples, lists, options and datatypes
+  built from them without record arguments (HOL types, terms and theorems
+  included). It differs on floats, on nums (compare them with `compare_num` and
+  `</`) and on records, whose fields CakeML compares in name order.
+- `=` compares references, arrays and records with mutable fields by identity,
+  not by contents.
+- Functors and first-class modules are not supported. `let module M = ... in`
+  is supported in a chain of local `let`s forming the whole right side of a
+  top-level `let`.
 

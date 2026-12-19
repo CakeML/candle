@@ -233,12 +233,12 @@ class CandleREPL:
     def _check_output(self, timeout):
         try:
             index = self.process.expect([
-                r'\n\- Loading (\S+)',
+                r'\n\- Loading (\S+)(?=\r?\n)',
                 r'\nval (\w+) =',
                 r'\n(ERROR: .+)',
                 r'\n(Parsing failed)',
                 r'\n(EXCEPTION: .+)',
-                r'\n\- Finished loading (\S+)',
+                r'\n\- Finished loading (\S+)(?=\r?\n)',
                 pexpect.TIMEOUT,
                 pexpect.EOF,
             ], timeout=timeout)

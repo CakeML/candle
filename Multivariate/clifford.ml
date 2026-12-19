@@ -468,7 +468,7 @@ let GEOM_RZERO = (MATCH_MP BILINEAR_RZERO o SPEC_ALL) BILINEAR_GEOM;;
 let GEOM_ASSOC = prove
  (`!x y z:real^(N)multivector. x * (y * z) = (x * y) * z`,
   REWRITE_TAC[geom_mul] THEN MATCH_MP_TAC PRODUCT_ASSOCIATIVE THEN
-  REPEAT(CONJ_TAC THENL [SET_TAC[]; ALL_TAC]) THEN
+  REPEAT(CONJ_TAC THENL [SMT_TAC[]; ALL_TAC]) THEN
   REPEAT GEN_TAC THEN REWRITE_TAC[GSYM REAL_POW_ADD] THEN
   REWRITE_TAC[REAL_POW_NEG; REAL_POW_ONE] THEN
   AP_THM_TAC THEN AP_THM_TAC THEN AP_TERM_TAC THEN
@@ -548,7 +548,7 @@ let OUTER_ASSOC = prove
   REWRITE_TAC[GSYM REAL_POW_ADD] THEN AP_TERM_TAC THEN
   MATCH_MP_TAC CARD_UNION_LEMMA THEN REWRITE_TAC[FINITE_CART_SUBSET_LEMMA] THEN
   SIMP_TAC[EXTENSION; FORALL_PAIR_THM; NOT_IN_EMPTY; IN_UNION; IN_INTER] THEN
-  REWRITE_TAC[IN_ELIM_PAIR_THM] THEN ASM SET_TAC []);;
+  REWRITE_TAC[IN_ELIM_PAIR_THM] THEN ASM_SMT_TAC []);;
 
 (* ------------------------------------------------------------------------- *)
 (* Inner product.                                                            *)
@@ -761,7 +761,7 @@ let SETENUM_NORM_CONV =
     GEN_REWRITE_CONV I [FORALL_SIMP] in
   fun tm ->
     let nums = dest_setenum tm in
-    let nums' = map mk_numeral (sort (</) (map dest_numeral (setify Term.(<) nums))) in
+    let nums' = map mk_numeral (sort (</) (map dest_numeral (setify nums))) in
     if nums' = nums then REFL tm else
     let eq = mk_eq(tm,mk_setenum(nums',fst(dest_fun_ty(type_of tm)))) in
     EQT_ELIM(conv eq);;
@@ -829,7 +829,7 @@ let MBASIS_GROUP_CONV tm =
   let vadd_tm = rator(rator tm) in
   let mk_vadd = mk_binop vadd_tm in
   let mbs = map (snd o dest_binary "%") tms in
-  let tmbs = zip mbs tms and mset = setify Term.(<) mbs in
+  let tmbs = zip mbs tms and mset = setify mbs in
   let grps = map (fun x -> map snd (filter (fun (x',_) -> x' = x) tmbs))
                  mset in
   let tm' = end_itlist mk_vadd (map (end_itlist mk_vadd) grps) in

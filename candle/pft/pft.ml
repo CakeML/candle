@@ -15,8 +15,10 @@
 
 loads "candle/compat.ml";;
 
+loads "candle/bignum.ml";;
+include Bignum;;
+
 loads "system.ml";;
-loads "bignum_num.ml";;
 loads "lib.ml";;
 
 loads "candle/kernel.ml";;

@@ -152,14 +152,30 @@ let (COMB2_CONV: conv->conv->conv) =
 
 let COMB_CONV = W COMB2_CONV;;
 
+(* ------------------------------------------------------------------------- *)
+(* If ABS fails on the result for the body of \v. bod, because v is free in  *)
+(* a hypothesis (a fact of the context about a free variable named like v),  *)
+(* the body is converted again with a variable _vn for v, numbered apart     *)
+(* from all variables of the body and of those hypotheses. If that variable  *)
+(* is free in a hypothesis of the new result too, the context had a variable *)
+(* of that name, and this is tried once more, apart from those hypotheses as *)
+(* well. The result is then renamed back to v, or to a variant of v.         *)
+(* ------------------------------------------------------------------------- *)
+
 let (ABS_CONV:conv->conv) =
+  let renamed_conv conv v bod avoid =
+    let gv = mk_genvar(genvar_index avoid,type_of v) in
+    gv,conv(vsubst[gv,v] bod) in
   fun conv tm ->
     let v,bod = dest_abs tm in
     let th = conv bod in
     try ABS v th with Failure _ ->
-    let gv = genvar(type_of v) in
-    let gbod = vsubst[gv,v] bod in
-    let gth = ABS gv (conv gbod) in
+    let gth =
+      let avoid = bod::hyp th in
+      let gv,gth = renamed_conv conv v bod avoid in
+      try ABS gv gth with Failure _ ->
+      let gv',gth' = renamed_conv conv v bod (avoid @ hyp gth) in
+      ABS gv' gth' in
     let gtm = concl gth in
     let l,r = dest_eq gtm in
     let v' = variant (frees gtm) v in
@@ -193,13 +209,14 @@ let (BINOP2_CONV:conv->conv->conv) =
 (* version to avoid a great deal of reuilding of terms.                      *)
 (* ------------------------------------------------------------------------- *)
 
+exception Abs_abandon of term * term list;;
+
 let (ONCE_DEPTH_CONV: conv->conv),
     (DEPTH_CONV: conv->conv),
     (REDEPTH_CONV: conv->conv),
     (TOP_DEPTH_CONV: conv->conv),
     (TOP_SWEEP_CONV: conv->conv) =
   let THENQC conv1 conv2 tm =
-    Interrupt.poll ();
     try let th1 = conv1 tm in
         try let th2 = conv2(rand(concl th1)) in TRANS th1 th2
         with Failure _ -> th1
@@ -217,30 +234,57 @@ let (ONCE_DEPTH_CONV: conv->conv),
          with Failure _ -> AP_TERM l (conv r))
     | _ -> failwith "COMB_QCONV: Not a combination" in
   let rec REPEATQC conv tm = THENCQC conv (REPEATQC conv) tm in
-  let SUB_QCONV conv tm =
+  (* During one call of a depth conversion, bvs holds the bound variables  *)
+  (* that the term at hand is under, innermost first. A result with a      *)
+  (* hypothesis in which one of them is free becomes part of the result    *)
+  (* for the body of that abstraction, on which ABS is then sure to fail,  *)
+  (* so the pass over that body is abandoned at once, and the body is      *)
+  (* converted with a new variable, as ABS_CONV would do at the end.       *)
+  let CHECKQC bvs conv tm =
+    let th = conv tm in
+    if hyp th = [] then th else
+    match filter (fun v -> exists (vfree_in v) (hyp th)) (!bvs) with
+      [] -> th
+    | v::_ -> raise (Abs_abandon(v,hyp th)) in
+  let SUB_QCONV bvs conv tm =
     match tm with
-      Abs(_,_) -> ABS_CONV conv tm
+      Abs(v,bod) ->
+        let outer = !bvs in
+        (try bvs := v::outer;
+             let th = ABS_CONV conv tm in
+             bvs := outer; th
+         with e ->
+           bvs := outer;
+           match e with
+             Abs_abandon(v',hyps) when v' = v ->
+               let gv = mk_genvar(genvar_index (bod::hyps),type_of v) in
+               let gth = ABS_CONV conv (mk_abs(gv,vsubst[gv,v] bod)) in
+               let gtm = concl gth in
+               let v' = variant (frees gtm) v in
+               let l' = alpha v' (lhand gtm) and r' = alpha v' (rand gtm) in
+               EQ_MP (ALPHA gtm (mk_eq(l',r'))) gth
+           | _ -> raise e)
     | _ -> COMB_QCONV conv tm in
-  let rec ONCE_DEPTH_QCONV conv tm =
-      (conv ORELSEC (SUB_QCONV (ONCE_DEPTH_QCONV conv))) tm
-  and DEPTH_QCONV conv tm =
-    THENQC (SUB_QCONV (DEPTH_QCONV conv))
+  let rec ONCE_DEPTH_QCONV bvs conv tm =
+      (conv ORELSEC (SUB_QCONV bvs (ONCE_DEPTH_QCONV bvs conv))) tm
+  and DEPTH_QCONV bvs conv tm =
+    THENQC (SUB_QCONV bvs (DEPTH_QCONV bvs conv))
            (REPEATQC conv) tm
-  and REDEPTH_QCONV conv tm =
-    THENQC (SUB_QCONV (REDEPTH_QCONV conv))
-           (THENCQC conv (REDEPTH_QCONV conv)) tm
-  and TOP_DEPTH_QCONV conv tm =
+  and REDEPTH_QCONV bvs conv tm =
+    THENQC (SUB_QCONV bvs (REDEPTH_QCONV bvs conv))
+           (THENCQC conv (REDEPTH_QCONV bvs conv)) tm
+  and TOP_DEPTH_QCONV bvs conv tm =
     THENQC (REPEATQC conv)
-           (THENCQC (SUB_QCONV (TOP_DEPTH_QCONV conv))
-                    (THENCQC conv (TOP_DEPTH_QCONV conv))) tm
-  and TOP_SWEEP_QCONV conv tm =
+           (THENCQC (SUB_QCONV bvs (TOP_DEPTH_QCONV bvs conv))
+                    (THENCQC conv (TOP_DEPTH_QCONV bvs conv))) tm
+  and TOP_SWEEP_QCONV bvs conv tm =
     THENQC (REPEATQC conv)
-           (SUB_QCONV (TOP_SWEEP_QCONV conv)) tm in
-  (fun c -> TRY_CONV (ONCE_DEPTH_QCONV c)),
-  (fun c -> TRY_CONV (DEPTH_QCONV c)),
-  (fun c -> TRY_CONV (REDEPTH_QCONV c)),
-  (fun c -> TRY_CONV (TOP_DEPTH_QCONV c)),
-  (fun c -> TRY_CONV (TOP_SWEEP_QCONV c));;
+           (SUB_QCONV bvs (TOP_SWEEP_QCONV bvs conv)) tm in
+  let DEPTH qconv conv tm =
+    let bvs = ref [] in
+    try qconv bvs (CHECKQC bvs conv) tm with Failure _ -> REFL tm in
+  DEPTH ONCE_DEPTH_QCONV,DEPTH DEPTH_QCONV,DEPTH REDEPTH_QCONV,
+  DEPTH TOP_DEPTH_QCONV,DEPTH TOP_SWEEP_QCONV;;
 
 (* ------------------------------------------------------------------------- *)
 (* Apply at leaves of op-tree; NB any failures at leaves cause failure.      *)
@@ -248,7 +292,7 @@ let (ONCE_DEPTH_CONV: conv->conv),
 
 let rec DEPTH_BINOP_CONV op conv tm =
   match tm with
-    Comb(Comb(op',l),r) when op' = op ->
+    Comb(Comb(op',l),r) when compare op' op = 0 ->
       let l,r = dest_binop op tm in
       let lth = DEPTH_BINOP_CONV op conv l
       and rth = DEPTH_BINOP_CONV op conv r in
@@ -301,13 +345,17 @@ let CONV_RULE (conv:conv) th =
   EQ_MP (conv(concl th)) th;;
 
 (* ------------------------------------------------------------------------- *)
-(* Substitution conversion.                                                  *)
+(* Substitution conversion. If the theorems are equations and no left-hand   *)
+(* side occurs free in the term, the result is REFL as in the general case,  *)
+(* but without substituting. (Other theorems make MK_COMB fail below.)       *)
 (* ------------------------------------------------------------------------- *)
 
 let SUBS_CONV ths tm =
   try if ths = [] then REFL tm else
       let lefts = map (lhand o concl) ths in
-      let gvs = map (genvar o type_of) lefts in
+      if forall (is_eq o concl) ths &&
+         not(exists (fun l -> free_in l tm) lefts) then REFL tm else
+      let gvs = genvars (tm::map concl ths) (map type_of lefts) in
       let pat = subst (zip gvs lefts) tm in
       let abs = list_mk_abs(gvs,pat) in
       let th = rev_itlist
@@ -345,4 +393,4 @@ let CACHE_CONV =
 (* A printer.                                                                *)
 (* ------------------------------------------------------------------------- *)
 
-let PRINT_TERM_CONV t = print_qterm t; Text_io.print "\n"; ALL_CONV t;;
+let PRINT_TERM_CONV t = Format.printf "%a\n" pp_print_qterm t; ALL_CONV t;;

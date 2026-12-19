@@ -39,8 +39,8 @@ let CONJ_ACI_RULE =
   fun fm ->
     let p,p' = dest_eq fm in
     if p = p' then REFL p else
-    let th = use_fun (mk_fun (ASSUME p) (undefined Term.compare)) p'
-    and th' = use_fun (mk_fun (ASSUME p') (undefined Term.compare)) p in
+    let th = use_fun (mk_fun (ASSUME p) undefined) p'
+    and th' = use_fun (mk_fun (ASSUME p') undefined) p in
     IMP_ANTISYM_RULE (DISCH_ALL th) (DISCH_ALL th');;
 
 let DISJ_ACI_RULE =
@@ -70,8 +70,8 @@ let DISJ_ACI_RULE =
   fun fm ->
     let p,p' = dest_eq fm in
     if p = p' then REFL p else
-    let th = use_fun (mk_fun (ASSUME(mk_neg p)) (undefined Term.compare)) p'
-    and th' = use_fun (mk_fun (ASSUME(mk_neg p')) (undefined Term.compare)) p in
+    let th = use_fun (mk_fun (ASSUME(mk_neg p)) undefined) p'
+    and th' = use_fun (mk_fun (ASSUME(mk_neg p')) undefined) p in
     let th1 = IMP_ANTISYM_RULE (DISCH_ALL th) (DISCH_ALL th') in
     PROVE_HYP th1 (INST [p,a_tm; p',b_tm] pth_neg);;
 
@@ -80,11 +80,11 @@ let DISJ_ACI_RULE =
 (* ------------------------------------------------------------------------- *)
 
 let CONJ_CANON_CONV tm =
-  let tm' = list_mk_conj(setify Term.(<) (conjuncts tm)) in
+  let tm' = list_mk_conj(setify(conjuncts tm)) in
   CONJ_ACI_RULE(mk_eq(tm,tm'));;
 
 let DISJ_CANON_CONV tm =
-  let tm' = list_mk_disj(setify Term.(<) (disjuncts tm)) in
+  let tm' = list_mk_disj(setify(disjuncts tm)) in
   DISJ_ACI_RULE(mk_eq(tm,tm'));;
 
 (* ------------------------------------------------------------------------- *)
@@ -531,7 +531,7 @@ let SELECT_ELIM_TAC =
       let th2 = DISCH_ALL (MP (ASSUME itm) th1) in
       let fvs = frees t in
       let fty = itlist (mk_fun_ty o type_of) fvs (type_of t) in
-      let fn = genvar fty
+      let fn = mk_genvar(genvar_index [lhand(concl th2)],fty)
       and atm = list_mk_abs(fvs,t) in
       let rawdef = mk_eq(fn,atm) in
       let def = GENL fvs (SYM(RIGHT_BETAS fvs (ASSUME rawdef))) in
@@ -587,7 +587,7 @@ let LAMBDA_ELIM_CONV =
     let vs = frees atm in
     let vs' = vs @ [v] in
     let aatm = list_mk_abs(vs,atm) in
-    let f = genvar(type_of aatm) in
+    let f = mk_genvar(genvar_index [tm],type_of aatm) in
     let eq = mk_eq(f,aatm) in
     let th1 = SYM(RIGHT_BETAS vs (ASSUME eq)) in
     let th2 = ELIM_LAMBDA(GEN_REWRITE_CONV I [th1]) tm in
@@ -696,13 +696,17 @@ let ASM_FOL_TAC =
     let th = rev_itlist (C (curry MK_COMB))
                         (map (FOL_CONV hddata) args) (REFL op) in
     let tm' = rand(concl th) in
-    let n = try length args - assoc op hddata with Failure _ -> 0 in
+    let m = length args in
+    (* With variable heads "=" has arity 2 and all other heads arity 0; an  *)
+    (* "=" with fewer than two arguments is then treated like the others.   *)
+    let n = try let k = assoc op hddata in if m < k then m else m - k
+            with Failure _ -> 0 in
     if n = 0 then th
     else TRANS th (APP_N_CONV n tm') in
   let GEN_FOL_CONV (cheads,vheads) =
     let hddata =
       if vheads = [] then
-        let hops = setify Term.(<) (map fst cheads) in
+        let hops = setify (map fst cheads) in
         let getmin h =
           let ns = mapfilter
             (fun (k,n) -> if k = h then n else fail()) cheads in
@@ -711,7 +715,7 @@ let ASM_FOL_TAC =
       else
         map (fun t -> if is_const t && fst(dest_const t) = "="
                       then t,2 else t,0)
-            (setify Term.(<) (map fst (vheads @ cheads))) in
+            (setify (map fst (vheads @ cheads))) in
     FOL_CONV hddata in
   fun (asl,w as gl) ->
     let headsp = itlist (get_thm_heads o snd) asl ([],[]) in

@@ -4,27 +4,27 @@ prioritize_num();;
 (* Some additional mathematical background.                                  *)
 (* ------------------------------------------------------------------------- *)
 
-loads "Library/rstc.ml";;
-loads "Library/prime.ml";;
+loadt "Library/rstc.ml";;
+loadt "Library/prime.ml";;
 
 (* ------------------------------------------------------------------------- *)
 (* The basics of first order logic and our inference system.                 *)
 (* ------------------------------------------------------------------------- *)
 
-loads "Arithmetic/fol.ml";;
+loadt "Arithmetic/fol.ml";;
 
 (* ------------------------------------------------------------------------- *)
 (* The incompleteness results.                                               *)
 (* ------------------------------------------------------------------------- *)
 
-loads "Arithmetic/definability.ml";;
-loads "Arithmetic/tarski.ml";;
-loads "Arithmetic/arithprov.ml";;
-loads "Arithmetic/godel.ml";;
+loadt "Arithmetic/definability.ml";;
+loadt "Arithmetic/tarski.ml";;
+loadt "Arithmetic/arithprov.ml";;
+loadt "Arithmetic/godel.ml";;
 
 (* ------------------------------------------------------------------------- *)
 (* Sigma-1 completeness of Robinson arithmetic.                              *)
 (* ------------------------------------------------------------------------- *)
 
-loads "Arithmetic/derived.ml";;
-loads "Arithmetic/sigmacomplete.ml";;
+loadt "Arithmetic/derived.ml";;
+loadt "Arithmetic/sigmacomplete.ml";;

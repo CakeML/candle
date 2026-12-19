@@ -55,21 +55,14 @@ let override_interface (sym,tm) =
   let interface = filter ((<>)sym o fst) (!the_interface) in
   the_interface := (sym,namty)::interface;;
 
-(* Candle: adding HOL4's inferior option for overloads, which makes the
-   overload the last choice. *)
-let overload_interface_core inferior (sym,tm) =
+let overload_interface (sym,tm) =
   let gty = try assoc sym (!the_overload_skeletons) with Failure _ ->
             failwith ("symbol \""^sym^"\" is not overloadable") in
   let (name,ty) as namty = try dest_const tm with Failure _ -> dest_var tm in
   if not (can (type_match gty ty) [])
   then failwith "Not an instance of type skeleton" else
   let interface = filter ((<>) (sym,namty)) (!the_interface) in
-  the_interface := (if inferior then interface @ [(sym,namty)]
-                    else (sym,namty)::interface);;
-
-let overload_interface = overload_interface_core false;;
-
-let inferior_overload_interface = overload_interface_core true;;
+  the_interface := (sym,namty)::interface;;
 
 let prioritize_overload ty =
   do_list
@@ -90,7 +83,6 @@ let new_type_abbrev,remove_type_abbrev,type_abbrevs =
   let remove_type_abbrev s =
     the_type_abbreviations :=
       filter (fun (s',_) -> s' <> s) (!the_type_abbreviations) in
-  let (<) x y = Pair.compare String.compare Type.compare x y < 0 in
   let new_type_abbrev(s,ty) =
     (remove_type_abbrev s;
      the_type_abbreviations := merge(<) [s,ty] (!the_type_abbreviations)) in
@@ -241,7 +233,7 @@ let type_of_pretype,term_of_preterm,retypecheck =
     |Utv _ -> []
     |Ptycon(_,args) -> flat (map free_stvs args)
     in
-    setify (<=) o free_stvs
+    setify o free_stvs
   in
 
   let string_of_pretype stvs =
@@ -457,7 +449,7 @@ let type_of_pretype,term_of_preterm,retypecheck =
           let _ =
             if translated && not (exists (fun s' -> s = s')
                              !stvs_translated_terms)
-            then stvs_translated_terms := s::(!stvs_translated_terms)
+            then stvs_translated_terms := s::!stvs_translated_terms
             else () in v
       | Constp(s,pty) ->
           let ty, translated = type_of_pretype_base pty in
@@ -465,7 +457,7 @@ let type_of_pretype,term_of_preterm,retypecheck =
           let _ =
             if translated && not (exists (fun s' -> s = s')
                              !stvs_translated_terms)
-            then stvs_translated_terms := s::(!stvs_translated_terms)
+            then stvs_translated_terms := s::!stvs_translated_terms
             else () in c
       | Combp(l,r) -> mk_comb(term_of_preterm l,term_of_preterm r)
       | Absp(v,bod) -> mk_gabs(term_of_preterm v,term_of_preterm bod)
@@ -488,7 +480,7 @@ let type_of_pretype,term_of_preterm,retypecheck =
   let retypecheck venv ptm =
     let ty = new_type_var() in
     let ptm',_,env =
-      try typify ty (ptm,venv,undefined Int.compare)
+      try typify ty (ptm,venv,undefined)
       with Failure e -> failwith
        ("typechecking error (initial type assignment):" ^ e) in
     let env' =

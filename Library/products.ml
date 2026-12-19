@@ -173,11 +173,7 @@ let NPRODUCT_RELATED = prove
         (!m n m' n'. R m n /\ R m' n' ==> R (m * m') (n * n')) /\
         FINITE s /\ (!i. i IN s ==> R (f i) (g i))
         ==> R (nproduct s f) (nproduct s g)`,
-  REWRITE_TAC[IMP_CONJ; RIGHT_FORALL_IMP_THM] THEN
-  GEN_TAC THEN REPEAT DISCH_TAC THEN
-  MP_TAC(ISPEC `R:num->num->bool`
-    (MATCH_MP ITERATE_RELATED MONOIDAL_MUL)) THEN
-  ASM_REWRITE_TAC[GSYM nproduct; NEUTRAL_MUL] THEN ASM_MESON_TAC[]);;
+  SMT_TAC[ITERATE_RELATED; MONOIDAL_MUL; NEUTRAL_MUL; nproduct]);;
 
 let NPRODUCT_CLOSED_NONEMPTY = prove
  (`!P f:A->num s.
@@ -225,6 +221,20 @@ let NPRODUCT_SUPERSET = prove
         u SUBSET v /\ (!x. x IN v /\ ~(x IN u) ==> f(x) = 1)
         ==> nproduct v f = nproduct u f`,
   SIMP_TAC[nproduct; GSYM NEUTRAL_MUL; ITERATE_SUPERSET; MONOIDAL_MUL]);;
+
+let NPRODUCT_SUBSET_LE = prove
+ (`!(f:A->num) s t.
+        FINITE t /\ s SUBSET t /\ (!x. x IN t ==> 1 <= f x)
+        ==> nproduct s f <= nproduct t f`,
+  REPEAT STRIP_TAC THEN
+  TRANS_TAC LE_TRANS `nproduct t (\x:A. if x IN s then f x else 1)` THEN
+  CONJ_TAC THENL
+   [MATCH_MP_TAC EQ_IMP_LE THEN
+    REWRITE_TAC[GSYM NPRODUCT_RESTRICT_SET] THEN
+    AP_THM_TAC THEN AP_TERM_TAC THEN ASM SET_TAC[];
+    MATCH_MP_TAC NPRODUCT_LE THEN ASM_REWRITE_TAC[] THEN
+    X_GEN_TAC `x:A` THEN DISCH_TAC THEN
+    COND_CASES_TAC THEN ASM_SIMP_TAC[LE_REFL]]);;
 
 let NPRODUCT_UNIV = prove
  (`!f:A->num s.
@@ -308,7 +318,7 @@ let HAS_SIZE_CART = prove
       STRIP_TAC THEN EXISTS_TAC `(v:A^N)$(SUC n)` THEN
       EXISTS_TAC `(lambda i. if i = SUC n then @x. F else (v:A^N)$i):A^N` THEN
       SIMP_TAC[CART_EQ; LAMBDA_BETA; ARITH_RULE `i <= n ==> ~(i = SUC n)`] THEN
-      ASM_MESON_TAC[LE; ARITH_RULE `1 <= SUC n`;
+      ASM_SMT_TAC[LE; ARITH_RULE `1 <= SUC n`;
                     ARITH_RULE `n < i /\ ~(i = SUC n) ==> SUC n < i`]];
     MATCH_MP_TAC HAS_SIZE_IMAGE_INJ THEN CONJ_TAC THENL
      [REWRITE_TAC[IMP_CONJ; RIGHT_FORALL_IMP_THM; FORALL_IN_GSPEC] THEN
@@ -324,7 +334,7 @@ let HAS_SIZE_CART = prove
         ASM_REWRITE_TAC[] THEN
         ASM_CASES_TAC `(n:num) < i` THEN
         ASM_REWRITE_TAC[GSYM NOT_LT] THEN
-        TRY ASM_ARITH_TAC THEN ASM_MESON_TAC[]];
+        TRY ASM_ARITH_TAC THEN ASM_SMT_TAC[]];
       REWRITE_TAC[ARITH_RULE `1 <= SUC n`] THEN
       GEN_REWRITE_TAC RAND_CONV [MULT_SYM] THEN
       MATCH_MP_TAC HAS_SIZE_PRODUCT THEN
@@ -465,7 +475,7 @@ let IPRODUCT_LE = prove
   GEN_TAC THEN REWRITE_TAC[IMP_CONJ] THEN
   MATCH_MP_TAC FINITE_INDUCT_STRONG THEN
   SIMP_TAC[IN_INSERT; IPRODUCT_CLAUSES; NOT_IN_EMPTY; INT_LE_REFL] THEN
-  MESON_TAC[INT_LE_MUL2; IPRODUCT_POS_LE]);;
+  SMT_TAC[INT_LE_MUL2; IPRODUCT_POS_LE]);;
 
 let IPRODUCT_LE_NUMSEG = prove
  (`!f m n. (!i. m <= i /\ i <= n ==> &0 <= f(i) /\ f(i) <= g(i))
@@ -546,6 +556,20 @@ let IPRODUCT_ABS = prove
   GEN_TAC THEN MATCH_MP_TAC FINITE_INDUCT_STRONG THEN
   SIMP_TAC[IPRODUCT_CLAUSES; INT_ABS_MUL; INT_ABS_NUM]);;
 
+let IPRODUCT_ABS_BOUND = prove
+ (`!s (f:A->int) c.
+        FINITE s /\ (!x. x IN s ==> abs(f x) <= c)
+        ==> abs(iproduct s f) <= c pow (CARD s)`,
+  GEN_TAC THEN GEN_TAC THEN GEN_TAC THEN
+  REWRITE_TAC[IMP_CONJ] THEN SPEC_TAC(`s:A->bool`,`s:A->bool`) THEN
+  MATCH_MP_TAC FINITE_INDUCT_STRONG THEN
+  SIMP_TAC[IPRODUCT_CLAUSES; CARD_CLAUSES; INT_ABS_NUM; INT_POW;
+           INT_LE_REFL; FORALL_IN_INSERT] THEN
+  REPEAT STRIP_TAC THEN
+  FIRST_X_ASSUM(MP_TAC o check (is_imp o concl)) THEN ASM_REWRITE_TAC[] THEN
+  DISCH_TAC THEN REWRITE_TAC[INT_ABS_MUL] THEN
+  MATCH_MP_TAC INT_LE_MUL2 THEN ASM_REWRITE_TAC[INT_ABS_POS]);;
+
 let IPRODUCT_CLOSED = prove
  (`!P f:A->int s.
         P(&1) /\ (!x y. P x /\ P y ==> P(x * y)) /\ (!a. a IN s ==> P(f a))
@@ -560,11 +584,7 @@ let IPRODUCT_RELATED = prove
         (!m n m' n'. R m n /\ R m' n' ==> R (m * m') (n * n')) /\
         FINITE s /\ (!i. i IN s ==> R (f i) (g i))
         ==> R (iproduct s f) (iproduct s g)`,
-  REWRITE_TAC[IMP_CONJ; RIGHT_FORALL_IMP_THM] THEN
-  GEN_TAC THEN REPEAT DISCH_TAC THEN
-  MP_TAC(ISPEC `R:int->int->bool`
-    (MATCH_MP ITERATE_RELATED MONOIDAL_INT_MUL)) THEN
-  ASM_REWRITE_TAC[GSYM iproduct; NEUTRAL_INT_MUL] THEN ASM_MESON_TAC[]);;
+  SMT_TAC[ITERATE_RELATED; MONOIDAL_INT_MUL; NEUTRAL_INT_MUL; iproduct]);;
 
 let IPRODUCT_CLOSED_NONEMPTY = prove
  (`!P f:A->int s.
@@ -676,6 +696,14 @@ let PRODUCT_IMAGE = prove
   REWRITE_TAC[product; GSYM NEUTRAL_REAL_MUL] THEN
   MATCH_MP_TAC ITERATE_IMAGE THEN REWRITE_TAC[MONOIDAL_REAL_MUL]);;
 
+let PRODUCT_IMAGE_GEN = prove
+ (`!f:A->B g s.
+        FINITE s
+        ==> product s g =
+            product (IMAGE f s) (\y. product {x | x IN s /\ f x = y} g)`,
+  REWRITE_TAC[product] THEN MATCH_MP_TAC ITERATE_IMAGE_GEN THEN
+  REWRITE_TAC[MONOIDAL_REAL_MUL]);;
+
 let PRODUCT_INJECTION = prove
  (`!f p s. FINITE s /\
            (!x. x IN s ==> p x IN s) /\
@@ -772,7 +800,7 @@ let PRODUCT_LE = prove
   GEN_TAC THEN REWRITE_TAC[IMP_CONJ] THEN
   MATCH_MP_TAC FINITE_INDUCT_STRONG THEN
   SIMP_TAC[IN_INSERT; PRODUCT_CLAUSES; NOT_IN_EMPTY; REAL_LE_REFL] THEN
-  MESON_TAC[REAL_LE_MUL2; PRODUCT_POS_LE]);;
+  SMT_TAC[REAL_LE_MUL2; PRODUCT_POS_LE]);;
 
 let PRODUCT_LE_NUMSEG = prove
  (`!f m n. (!i. m <= i /\ i <= n ==> &0 <= f(i) /\ f(i) <= g(i))
@@ -879,11 +907,7 @@ let PRODUCT_RELATED = prove
         (!m n m' n'. R m n /\ R m' n' ==> R (m * m') (n * n')) /\
         FINITE s /\ (!i. i IN s ==> R (f i) (g i))
         ==> R (product s f) (product s g)`,
-  REWRITE_TAC[IMP_CONJ; RIGHT_FORALL_IMP_THM] THEN
-  GEN_TAC THEN REPEAT DISCH_TAC THEN
-  MP_TAC(ISPEC `R:real->real->bool`
-    (MATCH_MP ITERATE_RELATED MONOIDAL_REAL_MUL)) THEN
-  ASM_REWRITE_TAC[GSYM product; NEUTRAL_REAL_MUL] THEN ASM_MESON_TAC[]);;
+  SMT_TAC[ITERATE_RELATED; MONOIDAL_REAL_MUL; NEUTRAL_REAL_MUL; product]);;
 
 let PRODUCT_CLOSED_NONEMPTY = prove
  (`!P f:A->real s.
@@ -928,6 +952,28 @@ let PRODUCT_SUPERSET = prove
   SIMP_TAC[product; GSYM NEUTRAL_REAL_MUL;
            ITERATE_SUPERSET; MONOIDAL_REAL_MUL]);;
 
+let PRODUCT_SUPERSET_LE = prove
+ (`!(f:A->real) s t.
+        FINITE t /\ s SUBSET t /\
+        (!x. x IN s ==> &0 <= f x) /\ (!x. x IN t DIFF s ==> &1 <= f x)
+        ==> product s f <= product t f`,
+  REPEAT STRIP_TAC THEN
+  SUBGOAL_THEN `t:A->bool = s UNION (t DIFF s)` SUBST1_TAC THENL
+   [ASM SET_TAC[]; ALL_TAC] THEN
+  SUBGOAL_THEN `FINITE(s:A->bool) /\ FINITE(t DIFF s:A->bool)`
+  STRIP_ASSUME_TAC THENL
+   [ASM_MESON_TAC[FINITE_SUBSET; FINITE_DIFF]; ALL_TAC] THEN
+  ASM_SIMP_TAC[PRODUCT_UNION; SET_RULE `DISJOINT (s:A->bool) (t DIFF s)`] THEN
+  MATCH_MP_TAC(REAL_ARITH `&0 <= a /\ a * &1 <= a * b ==> a <= a * b`) THEN
+  SUBGOAL_THEN `&0 <= product s (f:A->real)` ASSUME_TAC THENL
+   [MATCH_MP_TAC PRODUCT_POS_LE THEN ASM_REWRITE_TAC[]; ALL_TAC] THEN
+  ASM_REWRITE_TAC[] THEN MATCH_MP_TAC REAL_LE_LMUL THEN
+  ASM_REWRITE_TAC[] THEN
+  MATCH_MP_TAC REAL_LE_TRANS THEN
+  EXISTS_TAC `product (t DIFF s) (\x:A. &1)` THEN CONJ_TAC THENL
+   [REWRITE_TAC[PRODUCT_ONE; REAL_LE_REFL];
+    MATCH_MP_TAC PRODUCT_LE THEN ASM_REWRITE_TAC[REAL_POS]]);;
+
 let PRODUCT_UNIV = prove
  (`!f:A->real s.
         support ( * ) f (:A) SUBSET s ==> product s f = product (:A) f`,
@@ -949,6 +995,57 @@ let PRODUCT_REFLECT = prove
 let PRODUCT_DELETE = prove
  (`!f s a. FINITE s /\ a IN s ==> f(a) * product(s DELETE a) f = product s f`,
   SIMP_TAC[product; ITERATE_DELETE; MONOIDAL_REAL_MUL]);;
+
+let PRODUCT_LT_1 = prove
+ (`!f s a:A.
+        FINITE s /\ (!x. x IN s ==> &0 <= f x /\ f x <= &1) /\
+        a IN s /\ f a < &1
+        ==> product s f < &1`,
+  REPEAT STRIP_TAC THEN
+  MP_TAC(ISPECL [`f:A->real`; `s:A->bool`; `a:A`] PRODUCT_DELETE) THEN
+  ASM_REWRITE_TAC[] THEN DISCH_THEN(SUBST1_TAC o SYM) THEN
+  MATCH_MP_TAC(REAL_ARITH `x * y <= x * &1:real /\ x < &1 ==> x * y < &1`) THEN
+  ASM_REWRITE_TAC[] THEN MATCH_MP_TAC REAL_LE_LMUL THEN
+  ASM_SIMP_TAC[PRODUCT_LE_1; FINITE_DELETE; IN_DELETE]);;
+
+let PRODUCT_FACTOR_BOUND = prove
+ (`!f s (a:A) b c.
+        FINITE s /\ a IN s /\ (!x. x IN s ==> &0 <= f x) /\
+        product s f <= c /\
+        (!x. x IN s /\ ~(x = a) ==> &1 <= b * f x)
+        ==> f a <= c * b pow (CARD s - 1)`,
+  REPEAT STRIP_TAC THEN
+  MP_TAC(ISPECL [`f:A->real`; `s:A->bool`; `a:A`] PRODUCT_DELETE) THEN
+  ASM_REWRITE_TAC[] THEN DISCH_TAC THEN
+  ABBREV_TAC `p = product (s DELETE (a:A)) f` THEN
+  ABBREV_TAC `q:real = b pow (CARD(s:A->bool) - 1)` THEN
+  SUBGOAL_THEN `&0 <= (p:real)` ASSUME_TAC THENL
+   [EXPAND_TAC "p" THEN MATCH_MP_TAC PRODUCT_POS_LE THEN
+    ASM_SIMP_TAC[FINITE_DELETE; IN_DELETE];
+    ALL_TAC] THEN
+  SUBGOAL_THEN `&1 <= (q:real) * p` ASSUME_TAC THENL
+   [SUBGOAL_THEN
+     `product (s DELETE (a:A)) (\x. &1) <=
+      product (s DELETE a) (\x. b * f x)`
+    MP_TAC THENL
+     [MATCH_MP_TAC PRODUCT_LE THEN
+      ASM_SIMP_TAC[FINITE_DELETE; IN_DELETE; REAL_POS];
+      MAP_EVERY EXPAND_TAC ["p"; "q"] THEN
+      ASM_SIMP_TAC[PRODUCT_ONE; PRODUCT_MUL; FINITE_DELETE; PRODUCT_CONST;
+                   CARD_DELETE; ETA_AX]];
+    ALL_TAC] THEN
+  SUBGOAL_THEN `&0 <= (q:real)` ASSUME_TAC THENL
+   [REWRITE_TAC[GSYM REAL_NOT_LT] THEN DISCH_TAC THEN
+    MP_TAC(ISPECL [`--q:real`; `p:real`] REAL_LE_MUL) THEN
+    ASM_REAL_ARITH_TAC;
+    ALL_TAC] THEN
+  TRANS_TAC REAL_LE_TRANS `(f:A->real) a * (q * p)` THEN CONJ_TAC THENL
+   [GEN_REWRITE_TAC LAND_CONV [GSYM REAL_MUL_RID] THEN
+    MATCH_MP_TAC REAL_LE_LMUL THEN ASM_SIMP_TAC[];
+    ALL_TAC] THEN
+  ONCE_REWRITE_TAC[REAL_ARITH `x * q * p:real = q * x * p`] THEN
+  ASM_REWRITE_TAC[] THEN GEN_REWRITE_TAC RAND_CONV [REAL_MUL_SYM] THEN
+  MATCH_MP_TAC REAL_LE_LMUL THEN ASM_REWRITE_TAC[]);;
 
 let PRODUCT_DELTA = prove
  (`!s a. product s (\x. if x = a then b else &1) =
@@ -981,3 +1078,42 @@ let th = prove
     REPEAT STRIP_TAC THEN MATCH_MP_TAC PRODUCT_EQ THEN
     ASM_SIMP_TAC[IN_ELIM_THM; IN_NUMSEG]) in
     extend_basic_congs (map SPEC_ALL (CONJUNCTS th));;
+
+(* ========================================================================= *)
+(* Nonnegativity of a real product without finiteness.                       *)
+(* ========================================================================= *)
+
+let PRODUCT_POS_LE_GEN = prove
+ (`!(s:X->bool) (f:X->real).
+     (!x. x IN s ==> &0 <= f x) ==> &0 <= product s f`,
+  REPEAT STRIP_TAC THEN REWRITE_TAC[product] THEN
+  ONCE_REWRITE_TAC[ITERATE_EXPAND_CASES] THEN
+  COND_CASES_TAC THEN REWRITE_TAC[NEUTRAL_REAL_MUL; REAL_POS] THEN
+  REWRITE_TAC[GSYM product] THEN MATCH_MP_TAC PRODUCT_POS_LE THEN
+  CONJ_TAC THENL
+   [ASM_REWRITE_TAC[];
+    REWRITE_TAC[support; IN_ELIM_THM] THEN ASM_MESON_TAC[]]);;
+
+(* ------------------------------------------------------------------------- *)
+(* The product of the n-th powers is the n-th power of the product, and a    *)
+(* finite product of real numbers between 0 and 1 is 1 only if all its       *)
+(* factors are 1.                                                            *)
+(* ------------------------------------------------------------------------- *)
+
+let PRODUCT_POW = prove
+ (`!(f:A->real) s n.
+        FINITE s ==> product s (\x. f x pow n) = product s f pow n`,
+  GEN_TAC THEN REWRITE_TAC[RIGHT_FORALL_IMP_THM] THEN
+  MATCH_MP_TAC FINITE_INDUCT_STRONG THEN
+  SIMP_TAC[PRODUCT_CLAUSES; REAL_POW_ONE; REAL_POW_MUL]);;
+
+let PRODUCT_EQ_1_IFF = prove
+ (`!(f:A->real) s.
+        FINITE s /\ (!x. x IN s ==> &0 <= f x /\ f x <= &1)
+        ==> (product s f = &1 <=> !x. x IN s ==> f x = &1)`,
+  REPEAT STRIP_TAC THEN EQ_TAC THEN SIMP_TAC[PRODUCT_EQ_1] THEN
+  DISCH_TAC THEN X_GEN_TAC `a:A` THEN DISCH_TAC THEN
+  MP_TAC(ISPECL [`f:A->real`; `s:A->bool`; `a:A`] PRODUCT_LT_1) THEN
+  ASM_REWRITE_TAC[REAL_LT_REFL] THEN
+  FIRST_X_ASSUM(MP_TAC o SPEC `a:A`) THEN ASM_REWRITE_TAC[] THEN
+  REAL_ARITH_TAC);;

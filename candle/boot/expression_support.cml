@@ -11,7 +11,7 @@ structure CandleExpressionSupport = struct
            | _ => Ast.Con (Some id) [e])
         else Ast.Con (Some id) [e]
     | Ast.Short nm =>
-        if member nm ["Abs","Var","Const","Comb","Tyapp","Sequent","Append"] then
+        if List.member nm ["Abs","Var","Const","Comb","Tyapp","Sequent","Append"] then
           (case e of Ast.Con None xs => Ast.Con (Some id) xs
            | _ => Ast.Con (Some id) [e])
         else if nm = "Ref" then Ast.App Ast.Opref [e]
@@ -19,10 +19,118 @@ structure CandleExpressionSupport = struct
   fun build_binop s x y = if s = "&&" then Ast.Log Ast.Andalso x y
     else if s = "||" then Ast.Log Ast.Orelse x y
     else Ast.App Ast.Opapp [Ast.App Ast.Opapp [Ast.Ident (Ast.Short s),x],y];
+  (* assert e raises Assert_failure when e is false; assert false has any
+     type. The location in the exception is not tracked: ("", 0, 0). The
+     exception is Candle's own (repl_glue.cml), whatever the program declares
+     under that name, as in OCaml. *)
+  fun build_assert x =
+    let val fail = Ast.Raise (Ast.Ident (Ast.Long "CandleExceptions" (Ast.Short "assert_failure")))
+    in case x of
+        Ast.Con (Some (Ast.Short "False")) [] => fail
+      | _ => Ast.If x (Ast.Con None []) fail
+    end;
   fun build_list_exp xs = List.foldr (fn t => fn e =>
       Ast.Con (Some (Ast.Short "::")) [t,e]) (Ast.Con (Some (Ast.Short "[]")) []) xs;
-  fun build_funapp f xs = List.foldl (fn b => fn a => case a of
-      Ast.Ident (Ast.Short "raise") => Ast.Raise b
+  (* A literal printf format: Inl text, or Inr (conversion, precision,
+     (left, zero, width)) for %d %i %s %b %a %! and %f/%.Nf. %d %i %s %b %f
+     and %.Nf may have a literal width and flag - (left-justify, needs a
+     width) or flag 0 (pad with zeros after the sign; with a width, not on %s
+     or %b), as OCaml accepts them; width 0 is no width. None for any other
+     directive, and for @ in a Format format (a pretty-printing
+     indication). *)
+  fun format_items at_special cs txt acc =
+    let fun push () = if txt = [] then acc else Inl (String.implode (List.rev txt))::acc
+        fun digits cs = List.split (fn c => not (Char.isDigit c)) cs
+        fun num ds = Option.getOpt (Int.fromNatString (String.implode ds)) 0
+    in case cs of
+        [] => Some (List.rev (push ()))
+      | #"%" :: #"%" :: r => format_items at_special r (#"%"::txt) acc
+      | #"%"::rest =>
+          let val (fl,r1) = List.split (fn c => c <> #"-" andalso c <> #"0") rest
+              val (wd,r2) = digits r1
+              val left = List.member #"-" fl
+              val zero = List.member #"0" fl
+              val pad = (left,zero,num wd)
+              fun item c p r = format_items at_special r [] (Inr (c,p,pad)::push ())
+          in if left andalso (zero orelse wd = []) then None else
+            case r2 of
+              #"."::r => (case digits r of
+                  (ds,#"f"::r') => if ds = [] then None else item #"f" (num ds) r'
+                | _ => None)
+            | c::r =>
+                if List.member c [#"d",#"i"] then item c 0 r
+                else if c = #"f" then item #"f" 6 r
+                else if List.member c [#"s",#"b"] then
+                  (if zero andalso wd <> [] then None else item c 0 r)
+                else if List.member c [#"a",#"!"] andalso fl = [] andalso wd = [] then item c 0 r
+                else None
+            | [] => None
+          end
+      | #"@"::rest => if at_special then None
+          else format_items at_special rest (#"@"::txt) acc
+      | c::rest => format_items at_special rest (c::txt) acc
+    end;
+  (* printf with a literal format, which OCaml types from the format: a
+     function of the conversions' arguments that writes, or for sprintf
+     returns, the pieces in order (targets in candle/pretty.ml). *)
+  fun lower_printf m f fmt =
+    let fun cnd s = Ast.Ident (Ast.Long "Candle" (Ast.Short s))
+        fun app g x = Ast.App Ast.Opapp [g,x]
+        val unit = Ast.Con None []
+        val dest = if m = "Printf" andalso f = "printf" then Some ("printf_out","printf_stdout",False)
+          else if m = "Printf" andalso f = "eprintf" then Some ("printf_err","printf_stderr",False)
+          else if m = "Printf" andalso f = "sprintf" then Some ("","",False)
+          else if m = "Format" andalso f = "printf" then Some ("format_out","format_std",True)
+          else None
+    in case dest of None => None | Some (out,target,is_format) =>
+      case format_items is_format (String.explode fmt) [] [] of None => None
+      | Some items =>
+        let fun var i = " pf" ^ Int.toString i
+            (* Each item as (string expression or effect, arguments used). *)
+            fun pieces items i = case items of
+                [] => ([],i)
+              | Inl t::r => let val (ps,j) = pieces r i
+                  in (Inl (Ast.Lit (Ast.Strlit t))::ps,j) end
+              | Inr (c,p,(left,zero,w))::r =>
+                  let val v = Ast.Ident (Ast.Short (var i)) in
+                  if c = #"a" then
+                    let val (ps,j) = pieces r (i + 2)
+                        val x = Ast.Ident (Ast.Short (var (i + 1)))
+                    in (Inr (fn tgt => app (app v tgt) x)::ps,j) end
+                  else if c = #"!" then
+                    let val (ps,j) = pieces r i in
+                    (if is_format then Inr (fn _ => app (cnd "format_flush") unit)::ps
+                     else ps,j) end
+                  else
+                    let val (ps,j) = pieces r (i + 1)
+                        val s = if c = #"s" then v
+                          else if c = #"b" then app (cnd "printf_bool") v
+                          else if c = #"f" then app (app (cnd "printf_float") (Ast.Lit (Ast.Intlit p))) v
+                          else app (cnd "printf_int") v
+                        val padded = if w = 0 then s
+                          else app (app (cnd (if left then "printf_rpad"
+                                              else if zero then "printf_zpad"
+                                              else "printf_lpad"))
+                                        (Ast.Lit (Ast.Intlit w))) s
+                    in (Inl padded::ps,j) end
+                  end
+            val (ps,n) = pieces items 0
+            (* The pieces are evaluated in format order, as OCaml does. *)
+            fun piece i = " ps" ^ Int.toString i
+            val body = if f = "sprintf" then
+                List.foldri (fn i => fn p => fn rest => Ast.Let (Some (piece i))
+                    (case p of Inl s => s | Inr g => g unit) rest)
+                  (app (cnd "sprintf_concat") (build_list_exp
+                    (List.genlist (fn i => Ast.Ident (Ast.Short (piece i))) (List.length ps))))
+                  ps
+              else List.foldr (fn p => fn rest => Ast.Let None (case p of
+                    Inl s => app (cnd out) s | Inr g => g (cnd target)) rest) unit ps
+        in Some (List.foldr (fn i => fn b => Ast.Fun (var i) b) body (List.genlist id n)) end
+    end;
+  fun build_funapp f xs = List.foldl (fn b => fn a => case (a,b) of
+      (Ast.Ident (Ast.Short "raise"),_) => Ast.Raise b
+    | (Ast.Ident (Ast.Long m (Ast.Short g)),Ast.Lit (Ast.Strlit s)) =>
+        Option.getOpt (lower_printf m g s) (Ast.App Ast.Opapp [a,b])
     | _ => Ast.App Ast.Opapp [a,b]) f xs;
   fun mk_record_update_name field cons = "{record_update(" ^ cons ^ "." ^ field ^ ")}";
   fun id_map f id = case id of Ast.Long mn vn => Ast.Long mn (id_map f vn)
@@ -41,50 +149,178 @@ structure CandleExpressionSupport = struct
     | c::cs => fmap (fn id => Ast.Long c id) (build_record_cons_id fields cs);
   fun build_record_cons path upds =
     let val sorted = List.sort (fn (f,_) => fn (g,_) => String.< f g) upds
-    in fmap (fn id => build_funapp (Ast.Ident id) (List.map (fn (_,e) => e) sorted))
-      (build_record_cons_id (List.map (fn (f,_) => f) sorted) path) end;
+    in fmap (fn id => build_funapp (Ast.Ident id) (List.map snd sorted))
+      (build_record_cons_id (List.map fst sorted) path) end;
+  (* Record types (see record_fields): field selection, construction, the
+     copy {e with ...} and assignment to a mutable field or array element. *)
+  fun deref e = Ast.App Ast.Opderef [e];
+  fun build_field_get l path f x = case lookup_field path f of
+      Some ((cn,_,muts),q) => fmap (fn ns =>
+        let val p = build_record_proj ns f x in if List.member f muts then deref p else p end)
+        (path_to_ns l (q @ [cn]))
+    | None => (case path of [] => Inl (l,"Unbound record field " ^ f)
+              | _ => fmap (fn ns => build_record_proj ns f x) (path_to_ns l path));
+  fun build_plain_record l upds = case upds of [] => Inl (l,"Empty record")
+    | (r,_)::rs => (case lookup_record r (List.map fst rs) of
+        Inl msg => Inl (l,msg)
+      | Inr None => Inl (l,"Unbound record field " ^ snd r)
+      | Inr (Some ((cn,fields,muts),q)) =>
+          if List.sort (fn a => fn b => String.< a b) (List.map (fn ((_,g),_) => g) upds) <> fields
+          then Inl (l,"Some record fields are undefined or repeated")
+          else
+            let val sorted = List.sort (fn (f,_) => fn (g,_) => String.< f g)
+                  (List.map (fn ((_,g),v) =>
+                    (g,if List.member g muts then Ast.App Ast.Opref [v] else v)) upds)
+                val vals = List.map snd sorted
+            in fmap (fn id => Ast.Con (Some id)
+                 (case vals of _::_::_ => [Ast.Con None vals] | _ => vals))
+                 (path_to_ns l (q @ [cn])) end);
+  (* Matching. A match that no row accepts raises Match_failure, as in
+     OCaml; Candle does not record the location, and the exception is
+     Candle's own (repl_glue.cml), whatever the program declares under that
+     name. Invariant: every match on a pattern of the program is built by
+     closed_mat, which ends it with a row raising Match_failure unless its
+     last row cannot fail. The parser has no types, so the row is also added
+     after a match exhaustive over a datatype, where it is never reached.
+     The matches the parser generates for record update (build_plain_update)
+     and for record accessors (declarations.cml) are plain: only a program
+     OCaml rejects reaches their failure. *)
+  val match_fail = Ast.Raise (Ast.Ident (Ast.Long "CandleExceptions" (Ast.Short "match_failure")));
+  (* Patterns that match every value of their type. A constructor pattern
+     is not one, a record's included: the constructor may be one of several
+     (an inline record). *)
+  fun irrefutable p = case p of
+      Ast.Pvar _ => True
+    | Ast.Pany => True
+    | Ast.Pcon None ps => List.all irrefutable ps
+    | Ast.Pref q => irrefutable q
+    | Ast.Pas q _ => irrefutable q
+    | Ast.Ptannot q _ => irrefutable q
+    | _ => False;
+  fun closed_mat x rows = Ast.Mat x (case List.rev rows of
+      (p,_)::_ => if irrefutable p then rows else rows @ [(Ast.Pany,match_fail)]
+    | [] => [(Ast.Pany,match_fail)]);
+  fun build_plain_update l x upds = case upds of [] => Inl (l,"Empty record update")
+    | (r,_)::rs => (case lookup_record r (List.map fst rs) of
+        Inl msg => Inl (l,msg)
+      | Inr None => Inl (l,"Unbound record field " ^ snd r)
+      | Inr (Some ((cn,fields,muts),q)) =>
+          if not (List.all (fn ((_,g),_) => List.member g fields) upds) then
+            Inl (l,"The record fields in this update belong to different types")
+          else bind (path_to_ns l (q @ [cn])) (fn ns =>
+            let val r = Ast.Ident (Ast.Short " w")
+                fun value g = case List.find (fn ((_,h),_) => h = g) upds of
+                    Some (_,v) => if List.member g muts then Ast.App Ast.Opref [v] else v
+                  | None => let val p = build_record_proj ns g r in
+                      if List.member g muts then Ast.App Ast.Opref [deref p] else p end
+            (* The source is matched against the type's constructor, so a
+               source of another record type is a type error even when no
+               field of it is copied. *)
+            in fmap (fn c => Ast.Mat x [(Ast.Pas (Ast.Pcon (Some ns) [Ast.Pany]) " w",c)])
+                 (build_record_cons (q @ [cn]) (List.map (fn g => (g,value g)) fields)) end));
+  fun build_assign l lhs v = case lhs of
+      Ast.App Ast.Opderef [r] => Inr (Ast.App Ast.Opassign [r,v])
+    | Ast.App Ast.Opapp [Ast.App Ast.Opapp [Ast.Ident (Ast.Long "Array" (Ast.Short "get")),a],i] =>
+        Inr (build_funapp (Ast.Ident (Ast.Long "Array" (Ast.Short "set"))) [a,i,v])
+    | _ => Inl (l,"The left side of <- must be a mutable record field or an array element");
   fun mk_record_match_aux recv cons body fields = case fields of [] => body
     | f::fs => Ast.Let (Some f) (build_record_proj cons f (Ast.Ident (Ast.Short recv)))
         (mk_record_match_aux recv cons body fs);
-  fun mk_record_match cons fs recv body = Ast.Mat (Ast.Ident (Ast.Short recv))
+  fun mk_record_match cons fs recv body = closed_mat (Ast.Ident (Ast.Short recv))
     [(Ast.Pcon (Some cons) [Ast.Pany],mk_record_match_aux recv cons body fs)];
-  fun build_fun_lam body pats = List.foldr (fn p => fn b => case p of
-      Inl (c,fs) => Ast.Fun "" (mk_record_match c fs "" b)
-    | Inr (Ast.Pvar x) => Ast.Fun x b
-    | Inr p => Ast.Fun "" (Ast.Mat (Ast.Ident (Ast.Short "")) [(p,b)])) body pats;
-  fun build_letrec binds = List.map (fn (f,ps,x) => case ps of
-      [] => (f,("",Ast.App Ast.Opapp [x,Ast.Ident (Ast.Short "")]))
-    | Inl (c,fs)::rest => (f,("",mk_record_match c fs "" (build_fun_lam x rest)))
-    | Inr (Ast.Pvar v)::rest => (f,(v,build_fun_lam x rest))
-    | Inr p::rest => (f,("",Ast.Mat (Ast.Ident (Ast.Short "")) [(p,build_fun_lam x rest)]))) binds;
-  (* Wraps body in binds, the first binding outermost. *)
-  fun build_lets body binds = List.foldr (fn b => fn rest => case b of
-      Inl (Inl (c,fs),x) => Ast.Let (Some " r") x (mk_record_match c fs " r" rest)
-    | Inl (Inr (Ast.Pvar v),x) => Ast.Let (Some v) x rest
-    | Inl (Inr Ast.Pany,x) => Ast.Let None x rest
-    | Inl (Inr p,x) => Ast.Mat x [(p,rest)]
-    | Inr (f,ps,bd) => Ast.Let (Some f) (build_fun_lam bd ps) rest) body binds;
   fun build_match_row mvar row = case row of
       (Inl (c,fs),x) => (Ast.Pcon (Some c) [Ast.Pany],mk_record_match c fs mvar x)
     | (Inr p,x) => (p,x);
+  (* (), or Match_failure when the variable v does not match p. *)
+  fun pattern_check p v = closed_mat (Ast.Ident (Ast.Short v)) [(p,Ast.Con None [])];
+  (* x, or Match_failure when it does not match p. *)
+  fun checked_let p x = Ast.Let (Some " t") x
+    (closed_mat (Ast.Ident (Ast.Short " t")) [(p,Ast.Ident (Ast.Short " t"))]);
+  (* Each parameter is the list of alternatives of its or-pattern; a
+     parameter with several matches them in turn, each row with its own copy
+     of the body, as match arms do. *)
+  fun match_param alts b = closed_mat (Ast.Ident (Ast.Short ""))
+    (List.map (fn p => build_match_row "" (p,b)) alts);
+  fun build_fun_lam body pats = List.foldr (fn alts => fn b => case alts of
+      [Inr (Ast.Pvar x)] => Ast.Fun x b
+    | _ => Ast.Fun "" (match_param alts b)) body pats;
+  fun build_letrec binds = List.map (fn (f,ps,x) => case ps of
+      [] => (f,("",Ast.App Ast.Opapp [x,Ast.Ident (Ast.Short "")]))
+    | [Inr (Ast.Pvar v)]::rest => (f,(v,build_fun_lam x rest))
+    | alts::rest => (f,("",match_param alts (build_fun_lam x rest)))) binds;
+  (* The binding b around rest. *)
+  fun bind_one b rest = case b of
+      Inl (Inl (c,fs),x) => Ast.Let (Some " r") x (mk_record_match c fs " r" rest)
+    | Inl (Inr (Ast.Pvar v),x) => Ast.Let (Some v) x rest
+    | Inl (Inr Ast.Pany,x) => Ast.Let None x rest
+    | Inl (Inr p,x) => closed_mat x [(p,rest)]
+    | Inr (f,ps,bd) => Ast.Let (Some f) (build_fun_lam bd ps) rest;
+  fun pat_vars p = case p of
+      Ast.Pvar v => [v]
+    | Ast.Pcon _ ps => List.concat (List.map pat_vars ps)
+    | Ast.Pref q => pat_vars q
+    | Ast.Pas q v => pat_vars q @ [v]
+    | Ast.Ptannot q _ => pat_vars q
+    | _ => [];
+  fun rename_pat f p = case p of
+      Ast.Pvar v => Ast.Pvar (f v)
+    | Ast.Pcon c ps => Ast.Pcon c (List.map (rename_pat f) ps)
+    | Ast.Pref q => Ast.Pref (rename_pat f q)
+    | Ast.Pas q v => Ast.Pas (rename_pat f q) (f v)
+    | Ast.Ptannot q t => Ast.Ptannot (rename_pat f q) t
+    | _ => p;
+  (* let p1 = e1 and ... and pn = en binds no pi in any ej, and matches each
+     pi as soon as ei is evaluated: for n > 1, the bindings of e1 ... en to
+     p1 ... pn with their variables renamed to fresh names, then the
+     bindings of the variables to those names. A record pattern binds its
+     fields by name, so it gives a tuple of them, bound to a fresh name. *)
+  fun simultaneous binds = case binds of
+      [] => ([],binds)
+    | [_] => ([],binds)
+    | _ =>
+      let fun fresh i v = " " ^ v ^ " " ^ Int.toString i
+          fun var v = Ast.Ident (Ast.Short v)
+          fun publish i vs = List.map (fn v => Inl (Inr (Ast.Pvar v),var (fresh i v))) vs
+          fun split i b = case b of
+              Inr (f,ps,bd) => (Inl (Inr (Ast.Pvar (fresh i f)),build_fun_lam bd ps),publish i [f])
+            | Inl (Inr q,x) => (Inl (Inr (rename_pat (fresh i) q),x),publish i (pat_vars q))
+            | Inl (Inl (_,fs),x) =>
+                let val (tp,te) = case fs of
+                        [f] => (Ast.Pvar f,var f)
+                      | _ => (Ast.Pcon None (List.map (fn f => Ast.Pvar f) fs),
+                              Ast.Con None (List.map var fs))
+                in (Inl (Inr (Ast.Pvar (fresh i "")),bind_one b te),
+                    [Inl (Inr tp,var (fresh i ""))]) end
+          val (firsts,seconds) = List.unzip (List.mapi split binds)
+      in (firsts,List.concat seconds) end;
+  (* Wraps body in binds, the first binding outermost. *)
+  fun build_lets body binds =
+    let val (firsts,seconds) = simultaneous binds
+    in List.foldr bind_one body (firsts @ seconds) end;
   fun smartMat mvar rows = case rows of [(Inr Ast.Pany,y)] => y
-    | _ => Ast.Mat (Ast.Ident (Ast.Short mvar)) (List.map (build_match_row mvar) rows);
+    | _ => closed_mat (Ast.Ident (Ast.Short mvar)) (List.map (build_match_row mvar) rows);
+  (* Each row is (alternatives, body, guard), the rows in reverse order. A
+     guarded row matches its alternatives in order and tests the guard on
+     the first that matches; if the guard fails, matching continues with
+     the next row, as in OCaml. With no next row, the match fails. *)
   fun build_pmatch mvar acc rows = case rows of [] => smartMat mvar acc
-    | (pat,e,None)::ps => build_pmatch mvar ((pat,e)::acc) ps
-    | (pat,e,Some guard)::ps =>
-        let val mexp = smartMat mvar acc
+    | (ps,e,None)::rest => build_pmatch mvar (List.map (fn p => (p,e)) ps @ acc) rest
+    | (ps,e,Some guard)::rest =>
+        let val mexp = case acc of
+                [] => match_fail
+              | _ => smartMat mvar acc
             val call = Ast.App Ast.Opapp [Ast.Ident (Ast.Short " p"),Ast.Con None []]
-            val mat = smartMat mvar [(pat,Ast.If guard e call),(Inr Ast.Pany,call)]
+            val mat = smartMat mvar
+              (List.map (fn p => (p,Ast.If guard e call)) ps @ [(Inr Ast.Pany,call)])
             val clos = Ast.Let (Some " p") (Ast.Fun " u" mexp) mat
-        in build_pmatch mvar [(Inr Ast.Pany,clos)] ps end;
+        in build_pmatch mvar [(Inr Ast.Pany,clos)] rest end;
   fun build_match x rows = Ast.Let (Some " m") x
-    (if List.exists (fn (_,_,g) => case g of Some _ => True | _ => False) rows then
+    (if List.exists (fn (_,_,g) => Option.isSome g) rows then
        build_pmatch " m" [] (List.rev rows)
-     else Ast.Mat (Ast.Ident (Ast.Short " m"))
-       (List.map (fn (p,e,_) => build_match_row " m" (p,e)) rows));
+     else closed_mat (Ast.Ident (Ast.Short " m"))
+       (List.concat (List.map (fn (ps,e,_) =>
+          List.map (fn p => build_match_row " m" (p,e)) ps) rows)));
   fun build_handle x rows = Ast.Handle x [(Ast.Pvar " e",build_pmatch " e" []
-    ((Inr Ast.Pany,Ast.Raise (Ast.Ident (Ast.Short " e")),None)::List.rev rows))];
+    (([Inr Ast.Pany],Ast.Raise (Ast.Ident (Ast.Short " e")),None)::List.rev rows))];
   fun build_function rows = Ast.Fun "" (build_pmatch "" [] (List.rev rows));
-  fun flatten_pmatch rows = List.concat
-    (List.map (fn (ps,x,w) => List.map (fn p => (p,x,w)) ps) rows);
 end;

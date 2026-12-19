@@ -62,6 +62,9 @@ structure CandleTypes = struct
   fun ptree_Literal pt = literal "Expected a literal non-terminal" "Impossible: nLiteral"
     (fn l => fn tk => case tk of IntT n => Inr (Ast.Intlit n)
       | CharT c => Inr (Ast.Char c) | StringT s => Inr (Ast.Strlit s)
+      | FloatT s => (case Double.fromString s of
+          Some d => Inr (Ast.Float64 (Double.toWord d))
+        | None => Inl (l,"Float literal out of range: " ^ s))
       | _ => Inl (l,"Impossible: nLiteral")) pt;
   fun bool2id b = Ast.Short (if b then "True" else "False");
   fun ptree_Bool pt = literal "Expected a boolean literal non-terminal" "Impossible: nLiteral (bool)"

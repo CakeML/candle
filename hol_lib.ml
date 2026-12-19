@@ -10,10 +10,8 @@
 (*              (c) Copyright, Juneyoung Lee 2024                            *)
 (* ========================================================================= *)
 
-(*
 include Bignum;;
 open Hol_loader;;
-*)
 
 (* ------------------------------------------------------------------------- *)
 (* Bind these to names that are independent of OCaml versions before they    *)
@@ -24,22 +22,21 @@ open Hol_loader;;
 (* Pervasives.abs_float -> Stdlib.abs_float / Float.abs                      *)
 (* ------------------------------------------------------------------------- *)
 
-let float_sqrt = Float.sqrt;;
-let float_fabs = Float.abs;;
+let float_sqrt = sqrt;;
+let float_fabs = abs_float;;
 
 (* ------------------------------------------------------------------------- *)
 (* Various tweaks to OCaml and general library functions.                    *)
 (* ------------------------------------------------------------------------- *)
 
-loads "system.ml";;        (* Set up proper parsing                          *)
-loads "bignum_num.ml";;    (* Load bignums                                   *)
-loads "lib.ml";;           (* Various useful general library functions       *)
+loads "system.ml";;     (* Set up proper parsing and load bignums            *)
+loads "lib.ml";;        (* Various useful general library functions          *)
 
 (* ------------------------------------------------------------------------- *)
-(* Candle things.                                                            *)
+(* The logical core.                                                         *)
 (* ------------------------------------------------------------------------- *)
 
-loads "candle/kernel.ml";;               (* Brings Candle kernel into scope. *)
+loads "fusion.ml";;
 
 (* ------------------------------------------------------------------------- *)
 (* Some extra support stuff needed outside the core.                         *)
@@ -67,18 +64,18 @@ loads "tactics.ml";;    (* Tactics, tacticals and goal stack                 *)
 loads "itab.ml";;       (* Toy prover for intuitionistic logic               *)
 loads "simp.ml";;       (* Basic rewriting and simplification tools          *)
 loads "theorems.ml";;   (* Additional theorems (mainly for quantifiers) etc. *)
-loads "ind_defs.ml";;   (* Derived rules for inductive definitions           *)
+loads "ind_defs.ml";;   (* Derived rules for (co)inductive definitions       *)
 loads "class.ml";;      (* Classical reasoning: Choice and Extensionality    *)
 loads "trivia.ml";;     (* Some very basic theories, e.g. type ":1"          *)
 loads "canon.ml";;      (* Tools for putting terms in canonical forms        *)
 loads "meson.ml";;      (* First order automation: MESON (model elimination) *)
 loads "firstorder.ml";; (* More utilities for first-order shadow terms       *)
 loads "metis.ml";;      (* More advanced first-order automation: Metis       *)
-(*
 loads "thecops.ml";;    (* Connection-based automation: leanCoP and nanoCoP  *)
-*)
 loads "quot.ml";;       (* Derived rules for defining quotient types         *)
 loads "impconv.ml";;    (* More powerful implicational rewriting etc.        *)
+loads "sat.ml";;        (* SAT solver as a derived rule                      *)
+loads "smt.ml";;        (* SMT-style rule: SAT, theories and quantifiers     *)
 
 (* ------------------------------------------------------------------------- *)
 (* Mathematical theories and additional proof tools.                         *)
@@ -106,11 +103,6 @@ loads "iterate.ml";;    (* Iterated operations                               *)
 loads "cart.ml";;       (* Finite Cartesian products                         *)
 loads "define.ml";;     (* Support for general recursive definitions         *)
 
-(* ------------------------------------------------------------------------- *)
-(* In-logic computation function.                                            *)
-(* ------------------------------------------------------------------------- *)
-
-loads "candle/compute.ml";; (* Definitions of cval primitives                *)
 
 (* ------------------------------------------------------------------------- *)
 (* Checks that no axiom other than those allowed by core libs are introduced *)

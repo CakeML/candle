@@ -8,17 +8,65 @@
 (*     (c) Copyright, Andrea Gabrielli, Marco Maggesi 2017-2018              *)
 (* ========================================================================= *)
 
-needs "candle/kernel.ml";;
+needs "fusion.ml";;
 
 (* ------------------------------------------------------------------------- *)
 (* Create probably-fresh variable                                            *)
 (* ------------------------------------------------------------------------- *)
 
 let genvar =
-  let gcounter = ref 0 in
+  let gcounter = ref 1 in
   fun ty -> let count = !gcounter in
              (gcounter := count + 1;
               mk_var("_"^(string_of_int count),ty));;
+
+(* ------------------------------------------------------------------------- *)
+(* Repeatable alternatives to genvar, whose results depend only on their     *)
+(* arguments. The variable mk_genvar(n,ty) is named "_v" followed by the     *)
+(* number n, a form of name that genvar never gives. "genvar_index tms" is   *)
+(* the least n >= 1 such that no variable named in that way with a number    *)
+(* >= n occurs, free or bound, in any of the terms tms. "genvars tms tys"    *)
+(* gives a variable for each type in tys, numbered n, n + 1, ... in order    *)
+(* where n is that index, so they are distinct from each other, from all     *)
+(* the variables, free or bound, in tms, whatever their types, and from all  *)
+(* those made by genvar. "genvar_index_goal (asl,w)" is the genvar_index of  *)
+(* the terms of a goal: its conclusion w and the conclusions and hypotheses  *)
+(* of its assumptions asl.                                                   *)
+(* ------------------------------------------------------------------------- *)
+
+let mk_genvar(n,ty) = mk_var("_v"^(string_of_int n),ty);;
+
+let genvar_index =
+  let rec number s i l acc =
+    if i = l then acc else
+    let d = Char.code(String.get s i) - 48 in
+    if d < 0 || d > 9 || acc > (max_int - d) / 10 then -1
+    else number s (i + 1) l (10 * acc + d) in
+  let index s =
+    let l = String.length s in
+    if l < 3 || String.get s 0 <> '_' || String.get s 1 <> 'v' then -1
+    else if String.get s 2 = '0' then (if l = 3 then 0 else -1)
+    else number s 2 l 0 in
+  let rec scan k tm =
+    match tm with
+      Var(s,_) -> let i = index s in
+                  if i < k then k else if i < max_int then i + 1
+                  else failwith "genvar_index: overflow"
+    | Const(_,_) -> k
+    | Comb(l,r) -> scan (scan k l) r
+    | Abs(v,bod) -> scan (scan k v) bod in
+  fun tms -> itlist (fun tm k -> scan k tm) tms 1;;
+
+let genvars tms tys =
+  let rec gvs n tys =
+    match tys with
+      [] -> []
+    | ty::otys -> mk_genvar(n,ty)::gvs (n + 1) otys in
+  if tys = [] then [] else gvs (genvar_index tms) tys;;
+
+let genvar_index_goal (asl,w) =
+  itlist (fun (_,th) n -> max n (genvar_index(concl th::hyp th)))
+         asl (genvar_index [w]);;
 
 (* ------------------------------------------------------------------------- *)
 (* Convenient functions for manipulating types.                              *)
@@ -89,20 +137,21 @@ let rec variants av vs =
   let vh = variant av (hd vs) in vh::(variants (vh::av) (tl vs));;
 
 (* ------------------------------------------------------------------------- *)
-(* Gets all variables (free and/or bound) in a term.                         *)
+(* Gets all variables (free and/or bound) in a term, most recently found     *)
+(* first. Those found so far are also kept in a finite function, so that     *)
+(* the membership test is not linear.                                        *)
 (* ------------------------------------------------------------------------- *)
 
 let variables =
-  let rec vars(acc,tm) =
-    if is_var tm then insert tm acc
-    else if is_const tm then acc
-    else if is_abs tm then
-      let v,bod = dest_abs tm in
-      vars(insert v acc,bod)
-    else
-      let l,r = dest_comb tm in
-      vars(vars(acc,l),r) in
-  fun tm -> vars([],tm);;
+  let rec vars (acc,seen as a) tm =
+    match tm with
+      Var(_,_) -> if tryapplyd seen tm false then a
+                  else tm::acc,(tm |-> true) seen
+    | Const(_,_) -> a
+    | Abs(v,bod) -> vars (if tryapplyd seen v false then a
+                          else v::acc,(v |-> true) seen) bod
+    | Comb(l,r) -> vars (vars a l) r in
+  fun tm -> fst(vars ([],undefined) tm);;
 
 (* ------------------------------------------------------------------------- *)
 (* General substitution (for any free expression).                           *)
@@ -120,11 +169,11 @@ let subst =
           mk_abs(v,ssubst ilist' bod)
     | _ -> tm in
   fun ilist ->
-    let theta = filter (fun (s,t) -> s <> t) ilist in
+    let theta = filter (fun (s,t) -> compare s t <> 0) ilist in
     if theta = [] then (fun tm -> tm) else
     let ts,xs = unzip theta in
     fun tm ->
-      let gs = variants (variables tm) (map (genvar o type_of) xs) in
+      let gs = genvars [tm] (map type_of xs) in
       let tm' = ssubst (zip gs xs) tm in
       if tm' == tm then tm else vsubst (zip ts gs) tm';;
 
@@ -334,6 +383,8 @@ let dest_numeral =
 (* preterms regard generalized abstractions as an atomic notion. This is     *)
 (* slightly unclean --- for example we need locally some operations on       *)
 (* universal quantifiers --- but probably simplest. It has to go somewhere!  *)
+(* The constants used by mk_gabs are looked up in the constant table only    *)
+(* the first time, and then instantiated.                                    *)
 (* ------------------------------------------------------------------------- *)
 
 let dest_gabs =
@@ -349,20 +400,24 @@ let dest_gabs =
 let is_gabs = can dest_gabs;;
 
 let mk_gabs =
-  let mk_forall(v,t) =
-    let cop = mk_const("!",[type_of v,aty]) in
-    mk_comb(cop,mk_abs(v,t)) in
-  let list_mk_forall(vars,bod) = itlist (curry mk_forall) vars bod in
-  let mk_geq(t1,t2) =
-    let p = mk_const("GEQ",[type_of t1,aty]) in
-    mk_comb(mk_comb(p,t1),t2) in
+  let consts = ref None in
+  let get_consts () =
+    match !consts with
+      Some c -> c
+    | None -> let c = mk_const("!",[]),mk_const("GEQ",[]),
+                      mk_const("GABS",[]) in
+              (consts := Some c; c) in
   fun (tm1,tm2) ->
     if is_var tm1 then mk_abs(tm1,tm2) else
+    let fa,geq,gabs = get_consts() in
+    let mk_forall(v,t) = mk_comb(inst [type_of v,aty] fa,mk_abs(v,t)) in
+    let mk_geq(t1,t2) = mk_comb(mk_comb(inst [type_of t1,aty] geq,t1),t2) in
     let fvs = frees tm1 in
     let fty = mk_fun_ty (type_of tm1) (type_of tm2) in
     let f = variant (frees tm1 @ frees tm2) (mk_var("f",fty)) in
-    let bod = mk_abs(f,list_mk_forall(fvs,mk_geq(mk_comb(f,tm1),tm2))) in
-    mk_comb(mk_const("GABS",[fty,aty]),bod);;
+    let bod = mk_abs(f,itlist (curry mk_forall) fvs
+                               (mk_geq(mk_comb(f,tm1),tm2))) in
+    mk_comb(inst [fty,aty] gabs,bod);;
 
 let list_mk_gabs(vs,bod) = itlist (curry mk_gabs) vs bod;;
 
@@ -395,7 +450,7 @@ let mk_let(assigs,bod) =
 (* Constructors and destructors for finite types.                            *)
 (* ------------------------------------------------------------------------- *)
 
-let (mk_finty:num->hol_type) =
+let mk_finty:num->hol_type =
   let rec finty n =
     if n =/ num_1 then mk_type("1",[]) else
     mk_type((if Num.mod_num n num_2 =/ num_0 then "tybit0" else "tybit1"),
@@ -404,8 +459,8 @@ let (mk_finty:num->hol_type) =
     if not(is_integer_num n) || n </ num_1 then failwith "mk_finty" else
     finty n;;
 
-let rec dest_finty (t: hol_type): num =
-  match t with
+let rec dest_finty:hol_type->num =
+  function
     Tyapp("1",_) -> num_1
   | Tyapp("tybit0",[ty]) -> dest_finty ty */ num_2
   | Tyapp("tybit1",[ty]) -> succ_num (dest_finty ty */ num_2)
@@ -451,7 +506,6 @@ let follow_path =
 (* Considering a term as a propositional formula and returning atoms.        *)
 (* ------------------------------------------------------------------------- *)
 
-(*
 let atoms =
   let rec atoms acc tm =
     match tm with
@@ -464,4 +518,3 @@ let atoms =
     | _ -> (tm |-> ()) acc in
   fun tm -> if type_of tm <> bool_ty then failwith "atoms: not Boolean"
             else foldl (fun a x y -> x::a) [] (atoms undefined tm);;
-*)

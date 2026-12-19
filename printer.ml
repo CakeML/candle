@@ -20,7 +20,7 @@ let isspace,issep,isbra,issymb,isalpha,isnum,isalnum =
   let spaces = " \t\n\r"
   and separators = ",;"
   and brackets = "()[]{}"
-  and symbs = "\\!@#$%^&*-+|\\<=>/?~.:"
+  and symbs = "\\!@#$%^&*-+|<=>/?~.:"
   and alphas = "'abcdefghijklmnopqrstuvwxyz_ABCDEFGHIJKLMNOPQRSTUVWXYZ"
   and nums = "0123456789" in
   let allchars = spaces^separators^brackets^symbs^alphas^nums in
@@ -84,8 +84,7 @@ let unparse_as_prefix,parse_as_prefix,is_prefix,prefixes =
 
 let unparse_as_infix,parse_as_infix,get_infix_status,infixes =
   let cmp (s,(x,a)) (t,(y,b)) =
-     x < y || x = y && Cake.String.(>) a b ||
-     x = y && a = b && Cake.String.(<) s t in
+     x < y || x = y && a > b || x = y && a = b && s < t in
   let infix_list = ref ([]:(string * (int * string)) list) in
   (fun n     -> infix_list := filter (((<>) n) o fst) (!infix_list)),
   (fun (n,d) -> infix_list := sort cmp
@@ -105,35 +104,7 @@ let the_overload_skeletons = ref ([] : (string * hol_type) list);;
 (* Now the printer.                                                          *)
 (* ------------------------------------------------------------------------- *)
 
-(*
 include Format;;
-*)
-type formatter = Format.formatter;;
-let set_margin n = Format.set_margin n;;
-let pp_print_as = Format.pp_print_as;;
-let pp_print_string = Format.pp_print_string;;
-let pp_print_break = Format.pp_print_break;;
-let pp_print_space fmt () = Format.pp_print_space fmt ();;
-let pp_print_newline fmt () = Format.pp_print_newline fmt ();;
-
-let pp_open_box = Format.pp_open_box;;
-let pp_open_hbox fmt () = Format.pp_open_hbox fmt ();;
-let pp_open_vbox = Format.pp_open_vbox;;
-let pp_open_hvbox = Format.pp_open_hvbox;;
-let pp_close_box fmt () = Format.pp_close_box fmt ();;
-
-let pp_get_max_boxes fmt () = Format.pp_get_max_boxes fmt ();;
-let pp_set_max_boxes fmt i = Format.pp_set_max_boxes fmt i;;
-let set_max_boxes i = Format.set_max_boxes i;;
-
-let print_break l i = Format.print_break l i;;
-let print_space () = Format.print_space ();;
-
-let open_box = Format.open_box;;
-let open_hbox () = Format.open_hbox ();;
-let open_vbox = Format.open_vbox;;
-let open_hvbox = Format.open_hvbox;;
-let close_box () = Format.close_box ();;
 
 set_max_boxes 100;;
 
@@ -750,17 +721,16 @@ let pp_print_thm, pp_print_colored_thm =
 (* Print on standard output.                                                 *)
 (* ------------------------------------------------------------------------- *)
 
-let print_type = Pretty.print_stdout pp_print_type;;
-let print_qtype = Pretty.print_stdout pp_print_qtype;;
-let print_term = Pretty.print_stdout pp_print_term;;
-let print_qterm = Pretty.print_stdout pp_print_qterm;;
-let print_thm = Pretty.print_stdout pp_print_thm;;
+let print_type = pp_print_type std_formatter;;
+let print_qtype = pp_print_qtype std_formatter;;
+let print_term = pp_print_term std_formatter;;
+let print_qterm = pp_print_qterm std_formatter;;
+let print_thm = pp_print_thm std_formatter;;
 
 (* ------------------------------------------------------------------------- *)
 (* Conversions to string.                                                    *)
 (* ------------------------------------------------------------------------- *)
 
-(*
 let print_to_string printer =
   let buf = Buffer.create 16 in
   let fmt = formatter_of_buffer buf in
@@ -774,23 +744,25 @@ let print_to_string printer =
     let s = Buffer.contents buf in
     let () = Buffer.reset buf in
     s;;
-*)
 
-let string_of_type = Pretty.print_to_string pp_print_type;;
-let string_of_term = Pretty.print_to_string pp_print_term;;
-let string_of_thm = Pretty.print_to_string pp_print_thm;;
+let string_of_type = print_to_string pp_print_type;;
+let string_of_term = print_to_string pp_print_term;;
+let string_of_thm = print_to_string pp_print_thm;;
 
 (* ------------------------------------------------------------------------- *)
-(* Install printers for term, type and thm.                                  *)
+(* A term in backquotes for a failure message, or just dots if it is made of *)
+(* more than 200 variables, constants, combinations and abstractions. A rule *)
+(* may fail many times inside TRY or ORELSE, where its message is never      *)
+(* read, and printing a big term takes longer than most failed attempts to   *)
+(* prove it.                                                                 *)
 (* ------------------------------------------------------------------------- *)
 
-let pp_term, pp_type, pp_thm =
-  let use_color = true in
-  if use_color then
-    Pretty_printer.token o Pretty.print_to_string pp_print_colored_qterm,
-    Pretty_printer.token o Pretty.print_to_string pp_print_colored_qtype,
-    Pretty_printer.token o Pretty.print_to_string pp_print_colored_thm
-  else
-    Pretty_printer.token o Pretty.print_to_string pp_print_qterm,
-    Pretty_printer.token o Pretty.print_to_string pp_print_qtype,
-    Pretty_printer.token o Pretty.print_to_string pp_print_thm;;
+let string_of_small_term =
+  let rec room tm n =
+    if n <= 0 then n else
+    match tm with
+      Comb(l,r) -> room r (room l (n - 1))
+    | Abs(_,b) -> room b (n - 1)
+    | _ -> n - 1 in
+  fun tm ->
+    if room tm 201 > 0 then "`" ^ string_of_term tm ^ "`" else "`...`";;
