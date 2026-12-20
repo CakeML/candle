@@ -74,6 +74,8 @@ let pp_rat r =
 
 let string_of_float = Cake.Double.toString;;
 
+let string_of_bool b = if b then "true" else "false";;
+
 let int_of_string s = match Cake.Int.fromString s with
   | Some n -> n
   | None -> failwith "int_of_string";;
@@ -133,6 +135,8 @@ let rec pp_app_list f xs =
 let abs x = if x < 0 then -x else x;;
 
 let ignore x = x; ();;
+
+let (@@) f x = f x;;
 
 let incr r = r := !r + 1;;
 let decr r = r := !r - 1;;
@@ -261,6 +265,7 @@ let really_input_string (In_channel (s, count, rest, closed)) n =
 (* There isn't really a maximal integer since we have bignums. *)
 let max_int = 2305843009213693951  (* 2^61 - 1 *)
 let float_of_int x = Cake.Double.fromInt x
+let float x = float_of_int x
 let int_of_float x = Cake.Double.toInt x
 let floor x = Cake.Double.floor x
 
@@ -432,6 +437,7 @@ module List = struct
     else Cake.List.nth l i
   let for_all f l = Cake.List.all f l
   let iter f xs = Cake.List.app f xs
+  let iteri f xs = Cake.List.foldli (fun i x () -> f i x) () xs
   let hd = function
     | [] -> failwith "hd"
     | h :: _ -> h
@@ -600,6 +606,12 @@ module Array = struct
     else init n (fun _ -> make m x)
   let for_all p a = Cake.Array.all p a
   let to_list a = Cake.Array.foldr (fun x l -> x :: l) [] a
+  let fill a ofs len x =
+    if ofs < 0 || len < 0 || ofs > Cake.Array.length a - len
+    then raise (Invalid_argument "Array.fill")
+    else
+      let rec go i = if i < ofs + len then (Cake.Array.update a i x; go (i + 1)) in
+      go ofs
   let blit src sp dst dp len =
     if len < 0 || sp < 0 || sp > Cake.Array.length src - len
        || dp < 0 || dp > Cake.Array.length dst - len
@@ -691,8 +703,10 @@ module Sys = struct
       then raise (Sys_error "Sys.command: no termination status for child")
       else () in
     Cake.Word8.toInt (Bytes.get bytes 1);;
-  (* Candle has no clock: every call raises. *)
-  let time () : float = raise (Sys_error "Sys.time: not available");;
+  (* dummy *)
+  let time () : float = 0.0;;
+  (* dummy *)
+  let getenv (s: string) : string = raise Not_found;;
   (* Candle cannot list a directory: every call raises. *)
   let readdir (d: string) : string array =
     raise (Sys_error ("Sys.readdir: not available: " ^ d));;
