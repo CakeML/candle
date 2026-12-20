@@ -233,8 +233,12 @@ and 'a clos_rec = {
   env: 'a fterm list;
   term: 'a dterm
 }
+(* Upstream: the fterm constructor Fconst and the dterm constructor Dabs are
+   Const and Abs; renamed throughout, as in compute.ml: in Candle a
+   constructor name resolves to the latest type declaring it, so Const and Abs
+   would hide those of term. *)
 and 'a fterm =
-    Const of 'a cst_rec
+    Fconst of 'a cst_rec
   | Neutr
   | Clos of 'a clos_rec
 
@@ -255,7 +259,7 @@ and 'a dterm =
   | Fv
   | Cst of term * ('a * int option) ref
   | App of 'a dterm * 'a dterm list  (* order: outermost ahead *)
-  | Abs of 'a dterm;;
+  | Dabs of 'a dterm;;
 
 (* Invariant: the first arg of App never is an App.                          *)
 
@@ -273,7 +277,7 @@ let inst_type_dterm = function
     let rec tyi_dt = function
       | Cst (c, dbsk) -> Cst (inst tysub c, dbsk)
       | App (h, l) -> App (tyi_dt h, map tyi_dt l)
-      | Abs v -> Abs (tyi_dt v)
+      | Dabs v -> Dabs (tyi_dt v)
       | v -> v in
     tyi_dt v;;
 
@@ -327,7 +331,7 @@ let key_of (Rw {cst = cst; lhs = lhs}) =
   (name, length lhs, cst);;
 
 let is_skip = function
-  | (_, Const {skip = Some n; args = args}) -> n <= List.length args
+  | (_, Fconst {skip = Some n; args = args}) -> n <= List.length args
   | _ -> false;;
 
 let partition_skip skip args =
@@ -383,7 +387,7 @@ let from_term (rws, env, t) =
     | dt, Ztop -> dt
     | dt, Zrator ((env, arg), c) -> down (env, arg, Zrand(dt, c))
     | dt, Zrand (dr, c) -> up (appl (dr, dt), c)
-    | dt, Zabs (_, c) -> up (Abs dt, c)
+    | dt, Zabs (_, c) -> up (Dabs dt, c)
   in
   down (env, t, Ztop);;
 
@@ -538,7 +542,7 @@ let rec match_list bds pats args =
 and match_solve bds pat arg =
   match (pat, arg) with
   | Pvar var, arg -> match_var bds var arg
-  | Papp (phead, pargs), (_, Const {head = head; args = args}) ->
+  | Papp (phead, pargs), (_, Fconst {head = head; args = args}) ->
     if length pargs = length args then
       match_list (match_const bds phead head) pargs args
     else
@@ -571,15 +575,16 @@ let try_rwn ibds lt =
 let comb_ct cst arg =
   match cst with
   | { head = head; args = args; rws = Need_arg tail; skip = skip } ->
-    Const { head = head; args = arg :: args; rws = tail; skip = skip }
+    Fconst { head = head; args = arg :: args; rws = tail; skip = skip }
   | { head = head; args = args; rws = End_db; skip = skip } ->
-    Const { head = head; args = arg :: args; rws = End_db; skip = skip }
-  | { rws = Try _ } ->
+    Fconst { head = head; args = arg :: args; rws = End_db; skip = skip }
+  (* Upstream: | { rws = Try _ } -> *)
+  | { head = _; rws = Try _ } ->
     raise (Dead_code "comb_ct: yet rules to try");;
 
 let mk_clos (env, t) =
   match t with
-  | Cst (hc, { contents = (db, b) }) -> Const
+  | Cst (hc, { contents = (db, b) }) -> Fconst
     {head = hc; args = []; rws = db; skip = b}
   | Bv i -> List.nth env i
   | Fv -> Neutr
@@ -638,7 +643,7 @@ let rec reduce_cst = function
         (true, (trans_thm th thm, ft))
     with _ ->
       reduce_cst (th, {head = head; args = args; rws = tail; skip = skip}))
-  | th, cst -> (false, (th, Const cst));;
+  | th, cst -> (false, (th, Fconst cst));;
 
 (* computeLib.sml                                                            *)
 
@@ -687,9 +692,9 @@ let rec cbv_wk = function
     let tha, stka = rev_itlist (push_in_stk (curry mk_clos env)) args
       (th, stk) in
     cbv_wk ((tha, mk_clos (env, a)), stka)
-  | (th, Clos {env = env; term = Abs body}), Zrator ((mka, (thb, cl)), s') ->
+  | (th, Clos {env = env; term = Dabs body}), Zrator ((mka, (thb, cl)), s') ->
     cbv_wk ((beta_thm (mka th thb), mk_clos (cl :: env, body)), s')
-  | (th, Const cargs), stk ->
+  | (th, Fconst cargs), stk ->
     let reduced, clos = reduce_cst (th, cargs) in
     if reduced then cbv_wk (clos, stk) else cbv_up (clos, stk)
   | clos, stk -> cbv_up (clos, stk)
@@ -709,7 +714,7 @@ and cbv_up = function
   | hcl, Zrator ((mka, clos), ctx) ->
     let new_state = clos, Zrand ((mka, false, hcl), ctx) in
     if is_skip hcl then cbv_up new_state else cbv_wk new_state
-  | (thb, v), Zrand ((mka, false, (th, Const cargs)), stk) ->
+  | (thb, v), Zrand ((mka, false, (th, Fconst cargs)), stk) ->
     cbv_wk ((mka th thb, comb_ct cargs (rhs_concl thb, v)), stk)
   | (thb, Neutr), Zrand ((mka, false, (th, Neutr)), stk) ->
     cbv_up ((mka th thb, Neutr), stk)
@@ -722,12 +727,12 @@ and cbv_up = function
 (* ------------------------------------------------------------------------- *)
 
 let rec strong = function
-  | (th, Clos {env = env; term = Abs t}), stk ->
+  | (th, Clos {env = env; term = Dabs t}), stk ->
     let thb, stk' = push_lam_in_stk (th, stk) in
     strong (cbv_wk ((thb, mk_clos (Neutr :: env, t)), stk'))
   | (_, Clos _), stk ->
     raise (Dead_code "strong")
-  | (th, Const {skip = skip; args = args}), stk ->
+  | (th, Fconst {skip = skip; args = args}), stk ->
     let argssk, argsrd = partition_skip skip args in
     let th', stk' = rev_itlist (push_skip_stk snd) argssk (th, stk) in
     let th'', stk'' = rev_itlist (push_in_stk snd) argsrd (th', stk') in

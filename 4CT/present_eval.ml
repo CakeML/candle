@@ -211,7 +211,8 @@ let prove_exclude_parallel n steps =
   compset_saturate the_present_compset;
   let eval _ w = EQT_ELIM(Compute.CBV_CONV the_present_compset w) in
   let ths = mapfilter (function Some th -> th | None -> fail())
-     (Array.to_list((!par_mapper).par_map !par_domains eval sides)) in
+     (* Upstream: (Array.to_list((!par_mapper).par_map !par_domains eval sides)) in *)
+     (Array.to_list(par_map_seq !par_domains eval sides)) in
   let t2 = !par_time() in
   let th = itlist PROVE_HYP ths th0 in
   let t3 = !par_time() in

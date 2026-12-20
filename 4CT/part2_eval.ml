@@ -7,8 +7,9 @@
 (* ========================================================================= *)
 
 needs "4CT/birkhoff.ml";;
-needs "eval_compile/eval_compile.hl";;
-needs "eval_compile/eval_default_db.hl";;
+(* Upstream: needs "eval_compile/eval_compile.hl";; *)
+(* Upstream: needs "eval_compile/eval_default_db.hl";; *)
+needs "eval_compile/eval_default_rules.hl";;
 needs "4CT/quiztree_eval.ml";;
 
 (* ------------------------------------------------------------------------- *)
@@ -1362,8 +1363,6 @@ let p1_kempe_thms_fo3 () =
   filter (fun (n,_,_) -> not (mem n p1_fo3_drop)) (p1_kempe_thms_fo2()) @
     p1_fo3_thms();;
 
-let p1_build_db_fo3 extra =
-  let db = default_db "p2fo3" in
-  set_rule db `cprsize` ~name:"conv_cprsize";
-  ignore(add_thms db (p1_kempe_thms_fo3() @ extra)); db;;
+(* Upstream: p1_build_db_fo3 is defined here; moved to part2_compile.ml, its
+   only caller. *)
 

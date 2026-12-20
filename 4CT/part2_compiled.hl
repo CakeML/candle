@@ -6944,7 +6944,8 @@ let f_FILTER_bool =
           (INST [id_P, var_id_P; t, var_t; h, var_h] FILTER_case2) in
       (match concl base_th with
       | Comb (_, Comb (Comb (Comb (a1, _), (Comb (a2, _) as a3)), a4)) ->
-        let r1 = func_id_P h None in
+        (* Upstream: let r1 = func_id_P h None in *)
+        let r1 = func_id_P h (None: thm option) in
         if is_true_th r1 then
           let th0 =
             MK_COMB (MK_COMB (MK_COMB (REFL a1, r1), REFL a3), REFL a4) in
@@ -7904,7 +7905,8 @@ let f_ALL_bool =
           (INST [id_P, var_id_P; t, var_t; h, var_h] ALL_case2) in
       (match concl base_th with
       | Comb (_, Comb (Comb (a1, _), a2)) ->
-        let r1 = func_id_P h None in
+        (* Upstream: let r1 = func_id_P h None in *)
+        let r1 = func_id_P h (None: thm option) in
         if is_true_th r1 then
           let th0 = MK_COMB (MK_COMB (REFL a1, r1), REFL a2) in
           let th1 = INST[a2, p_var_bool] T_AND in
@@ -8920,7 +8922,8 @@ let f_ctree_cons_perm =
         (INST [t, var_t; c, var_c; g, var_g] CTREE_CONS_PERM_CLAUSES_case1) in
     match concl base_th with
     | Comb (_, Comb (Comb (a1, _), _)) ->
-      let r1 = func_g c None in
+      (* Upstream: let r1 = func_g c None in *)
+      let r1 = func_g c (None: thm option) in
       let r2 = MK_COMB (MK_COMB (REFL a1, r1), REFL t) in
       f_ctree_cons_e (rand (concl r1)) t (Some (TRANS base_th r2))
     | _ -> failwith "bad pattern"
@@ -9016,7 +9019,8 @@ let f_cfcbr1 =
     let base_th = trans_opt opt_th (INST [c, var_c; g, var_g] abs_1_th) in
     match concl base_th with
     | Comb (_, Comb ((Comb (_, a2) as a1), _)) ->
-      let r1 = func_g c None in
+      (* Upstream: let r1 = func_g c None in *)
+      let r1 = func_g c (None: thm option) in
       let r2 = MK_COMB (REFL a1, r1) in
       f_permc a2 (rand (concl r1)) (Some (TRANS base_th r2))
     | _ -> failwith "bad pattern"
@@ -9036,7 +9040,8 @@ let f_cfcbr1 =
  (_, Comb (Comb (_, a7), _)) as a11)),
  (Comb (a10, Comb (Comb (_, (Comb (_, a8) as a9)), _)) as a12)) as a14))
    as a16))) ->
-        let r1 = func_g e None in
+        (* Upstream: let r1 = func_g e None in *)
+        let r1 = func_g e (None: thm option) in
         let r2 =
           let r2 = MK_COMB (MK_COMB (REFL a4, r1), REFL a1) in
           f_EQ_color (rand (concl r1)) a1 (Some r2) in
@@ -9896,7 +9901,8 @@ let f_FILTER_cpstep =
           (INST [id_P, var_id_P; t, var_t; h, var_h] FILTER_case2) in
       (match concl base_th with
       | Comb (_, Comb (Comb (Comb (a1, _), (Comb (a2, _) as a3)), a4)) ->
-        let r1 = func_id_P h None in
+        (* Upstream: let r1 = func_id_P h None in *)
+        let r1 = func_id_P h (None: thm option) in
         if is_true_th r1 then
           let th0 =
             MK_COMB (MK_COMB (MK_COMB (REFL a1, r1), REFL a3), REFL a4) in
@@ -9998,7 +10004,8 @@ let f_EX_bool =
           (INST [id_P, var_id_P; t, var_t; h, var_h] EX_case2) in
       (match concl base_th with
       | Comb (_, Comb (Comb (a1, _), a2)) ->
-        let r1 = func_id_P h None in
+        (* Upstream: let r1 = func_id_P h None in *)
+        let r1 = func_id_P h (None: thm option) in
         if is_true_th r1 then
           let th0 = MK_COMB (MK_COMB (REFL a1, r1), REFL a2) in
           let th1 = INST[a2, p_var_bool] T_OR in
@@ -15835,8 +15842,10 @@ let f_ktc_apply =
         let r3 = MK_COMB (REFL a3, r2) in
         f_ctree_rotlr (rand (concl r2)) (Some r3) in
       let r4 = MK_COMB (MK_COMB (MK_COMB (REFL ktc0, r1), r3), REFL gtu) in
-      func_ktc0 (rand (concl r1)) (rand (concl r3)) gtu
-        (Some (TRANS base_th r4))
+      (* Upstream: func_ktc0 (rand (concl r1)) (rand (concl r3)) gtu
+                     (Some (TRANS base_th r4)) *)
+      (func_ktc0 (rand (concl r1)) (rand (concl r3)) gtu
+        (Some (TRANS base_th r4)) : thm)
     | _ -> failwith "bad pattern"
      in
   f_ktc_apply
