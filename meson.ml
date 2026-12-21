@@ -94,46 +94,101 @@ module Meson = struct
                   with Unchanged -> [],l
 
   (* ----------------------------------------------------------------------- *)
+  (* Monomorphic versions of list operations on integer keys and on FOL      *)
+  (* terms, avoiding OCaml's polymorphic comparison in the inner loops.      *)
+  (* ----------------------------------------------------------------------- *)
+
+  let rec assoc_int (a:int) (l:(int * 'b) list) : 'b =
+    match l with
+      (x,y)::t -> if x = a then y else assoc_int a t
+    | [] -> failwith "find"
+
+  let rec assocd_int (a:int) (l:(int * 'b) list) (d:'b) : 'b =
+    match l with
+      (x,y)::t -> if x = a then y else assocd_int a t d
+    | [] -> d
+
+  let rec rev_assoc_int (a:int) (l:('b * int) list) : 'b =
+    match l with
+      (x,y)::t -> if y = a then x else rev_assoc_int a t
+    | [] -> failwith "find"
+
+  let rec fol_term_eq (tm1:fol_term) (tm2:fol_term) =
+    tm1 == tm2 ||
+    match tm1,tm2 with
+      Fvar x,Fvar y -> x = y
+    | Fnapp(f,fargs),Fnapp(g,gargs) -> f = g && fol_terms_eq fargs gargs
+    | _ -> false
+
+  and fol_terms_eq (l1:fol_term list) (l2:fol_term list) =
+    l1 == l2 ||
+    match l1,l2 with
+      [],[] -> true
+    | h1::t1,h2::t2 -> fol_term_eq h1 h2 && fol_terms_eq t1 t2
+    | _ -> false
+
+  (* ----------------------------------------------------------------------- *)
+  (* Instantiations are lists of (term,variable) pairs, extended at the      *)
+  (* front, so they typically share long tails; this equality test (which   *)
+  (* is the same as "=" on them) exploits that.                             *)
+  (* ----------------------------------------------------------------------- *)
+
+  let rec insts_eq (l1:(fol_term * int) list) (l2:(fol_term * int) list) =
+    l1 == l2 ||
+    match l1,l2 with
+      [],[] -> true
+    | (t1,x1)::r1,(t2,x2)::r2 ->
+        x1 = x2 && fol_term_eq t1 t2 && insts_eq r1 r2
+    | _ -> false
+
+  (* ----------------------------------------------------------------------- *)
+  (* Find the instantiation of a variable, returning the sentinel no_inst    *)
+  (* (compared by physical equality) if there is none.                       *)
+  (* ----------------------------------------------------------------------- *)
+
+  let no_inst = Fvar(-1)
+
+  let rec lookup_inst (x:int) (insts:(fol_term * int) list) =
+    match insts with
+      (t,y)::rest -> if y = x then t else lookup_inst x rest
+    | [] -> no_inst
+
+  (* ----------------------------------------------------------------------- *)
   (* Translate a term (in NNF) into the shadow syntax.                       *)
   (* ----------------------------------------------------------------------- *)
 
   let reset_vars,fol_of_var,hol_of_var =
     let vstore = ref []
-    and gstore = ref []
-    and vcounter = ref 0 in
+    and vcounter = ref 0
+    and vtable = (Hashtbl.create 17 : (term,int) Hashtbl.t) in
     let inc_vcounter() =
       let n = !vcounter in
       let m = n + 1 in
       if m >= offinc then failwith "inc_vcounter: too many variables" else
       (vcounter := m; n) in
-    let reset_vars() = vstore := []; gstore := []; vcounter := 0 in
+    let reset_vars() =
+      vstore := []; vcounter := 0; Hashtbl.reset vtable in
     let fol_of_var v =
-      let currentvars = !vstore in
-      try assoc v currentvars with Failure _ ->
+      try Hashtbl.find vtable v with Not_found ->
       let n = inc_vcounter() in
-      vstore := (v,n)::currentvars; n in
-    let hol_of_var v =
-      try rev_assoc v (!vstore)
-      with Failure _ -> rev_assoc v (!gstore) in
-    let hol_of_bumped_var v =
-      try hol_of_var v with Failure _ ->
-      let v' = v mod offinc in
-      let hv' = hol_of_var v' in
-      let gv = genvar(type_of hv') in
-      gstore := (gv,v)::(!gstore); gv in
-    reset_vars,fol_of_var,hol_of_bumped_var
+      vstore := (v,n)::(!vstore); Hashtbl.replace vtable v n; n in
+    let hol_of_var v = rev_assoc_int v (!vstore) in
+    reset_vars,fol_of_var,hol_of_var
 
   let reset_consts,fol_of_const,hol_of_const =
     let false_tm = `F` in
     let cstore = ref ([]:(term * int)list)
-    and ccounter = ref 2 in
-    let reset_consts() = cstore := [false_tm,1]; ccounter := 2 in
+    and ccounter = ref 2
+    and ctable = (Hashtbl.create 17 : (term,int) Hashtbl.t) in
+    let reset_consts() =
+      cstore := [false_tm,1]; ccounter := 2;
+      Hashtbl.reset ctable; Hashtbl.replace ctable false_tm 1 in
     let fol_of_const c =
-      let currentconsts = !cstore in
-      try assoc c currentconsts with Failure _ ->
+      try Hashtbl.find ctable c with Not_found ->
       let n = !ccounter in
-      ccounter := n + 1; cstore := (c,n)::currentconsts; n in
-    let hol_of_const c = rev_assoc c (!cstore) in
+      ccounter := n + 1; cstore := (c,n)::(!cstore);
+      Hashtbl.replace ctable c n; n in
+    let hol_of_const c = rev_assoc_int c (!cstore) in
     reset_consts,fol_of_const,hol_of_const
 
   let rec fol_of_term env consts tm =
@@ -176,20 +231,21 @@ module Meson = struct
         Atom(fol_of_literal env consts tm)
 
   (* ----------------------------------------------------------------------- *)
-  (* Further translation functions for HOL formulas.                         *)
+  (* Further translation functions for HOL formulas, where the function hv   *)
+  (* maps shadow variables to HOL variables.                                 *)
   (* ----------------------------------------------------------------------- *)
 
-  let rec hol_of_term tm =
+  let rec hol_of_term hv tm =
     match tm with
-      Fvar v -> hol_of_var v
-    | Fnapp(f,args) -> list_mk_comb(hol_of_const f,map hol_of_term args)
+      Fvar v -> hv v
+    | Fnapp(f,args) -> list_mk_comb(hol_of_const f,map (hol_of_term hv) args)
 
-  let hol_of_atom (p,args) =
-    list_mk_comb(hol_of_const p,map hol_of_term args)
+  let hol_of_atom hv (p,args) =
+    list_mk_comb(hol_of_const p,map (hol_of_term hv) args)
 
-  let hol_of_literal (p,args) =
-    if p < 0 then mk_neg(hol_of_atom(-p,args))
-    else hol_of_atom (p,args)
+  let hol_of_literal hv (p,args) =
+    if p < 0 then mk_neg(hol_of_atom hv (-p,args))
+    else hol_of_atom hv (p,args)
 
   (* ----------------------------------------------------------------------- *)
   (* Versions of shadow syntax operations with variable bumping.             *)
@@ -202,7 +258,8 @@ module Meson = struct
 
   let rec fol_subst theta tm =
     match tm with
-      Fvar v -> rev_assocd v theta tm
+      Fvar v -> let t = lookup_inst v theta in
+                if t == no_inst then tm else t
     | Fnapp(f,args) ->
           let args' = qmap (fol_subst theta) args in
           if args' == args then tm else Fnapp(f,args')
@@ -215,9 +272,11 @@ module Meson = struct
     match tm with
       Fvar v -> if v < offinc then
                  let v' = v + offset in
-                 rev_assocd v' theta (Fvar(v'))
+                 let t = lookup_inst v' theta in
+                 if t == no_inst then Fvar(v') else t
                else
-                 rev_assocd v theta tm
+                 let t = lookup_inst v theta in
+                 if t == no_inst then tm else t
     | Fnapp(f,args) ->
           let args' = qmap (fol_subst_bump offset theta) args in
           if args' == args then tm else Fnapp(f,args')
@@ -235,8 +294,8 @@ module Meson = struct
   let rec istriv env x t =
     match t with
       Fvar y -> y = x ||
-                (try let t' = rev_assoc y env in istriv env x t'
-                 with Failure "find" -> false)
+                (let t' = lookup_inst y env in
+                 t' != no_inst && istriv env x t')
     | Fnapp(f,args) -> exists (istriv env x) args && failwith "cyclic"
 
   let rec fol_unify offset tm1 tm2 sofar =
@@ -245,19 +304,18 @@ module Meson = struct
           if f <> g then failwith "" else
           itlist2 (fol_unify offset) fargs gargs sofar
     | _,Fvar(x) ->
-         (let x' = x + offset in
-          try let tm2' = rev_assoc x' sofar in
-              fol_unify 0 tm1 tm2' sofar
-          with Failure "find" ->
-              if istriv sofar x' tm1 then sofar
-              else (tm1,x')::sofar)
+         let x' = x + offset in
+         let tm2' = lookup_inst x' sofar in
+         if tm2' != no_inst then fol_unify 0 tm1 tm2' sofar
+         else if istriv sofar x' tm1 then sofar
+         else (tm1,x')::sofar
     | Fvar(x),_ ->
-         (try let tm1' = rev_assoc x sofar in
-              fol_unify offset tm1' tm2 sofar
-          with Failure "find" ->
-              let tm2' = fol_subst_bump offset [] tm2 in
-              if istriv sofar x tm2' then sofar
-              else (tm2',x)::sofar)
+         let tm1' = lookup_inst x sofar in
+         if tm1' != no_inst then fol_unify offset tm1' tm2 sofar
+         else
+           let tm2' = fol_subst_bump offset [] tm2 in
+           if istriv sofar x tm2' then sofar
+           else (tm2',x)::sofar
 
   (* ----------------------------------------------------------------------- *)
   (* Test for equality under the pending instantiations.                     *)
@@ -269,17 +327,15 @@ module Meson = struct
       Fnapp(f,fargs),Fnapp(g,gargs) ->
           f = g && forall2 (fol_eq insts) fargs gargs
     | _,Fvar(x) ->
-         (try let tm2' = rev_assoc x insts in
-              fol_eq insts tm1 tm2'
-          with Failure "find" ->
-          try istriv insts x tm1 with Failure _ -> false)
+         let tm2' = lookup_inst x insts in
+         if tm2' != no_inst then fol_eq insts tm1 tm2'
+         else (try istriv insts x tm1 with Failure _ -> false)
     | Fvar(x),_ ->
-         (try let tm1' = rev_assoc x insts in
-              fol_eq insts tm1' tm2
-          with Failure "find" ->
-          try istriv insts x tm2 with Failure _ -> false)
+         let tm1' = lookup_inst x insts in
+         if tm1' != no_inst then fol_eq insts tm1' tm2
+         else (try istriv insts x tm2 with Failure _ -> false)
 
-  let fol_atom_eq insts (p1,args1) (p2,args2) =
+  let fol_atom_eq insts ((p1:int),args1) (p2,args2) =
     p1 = p2 && forall2 (fol_eq insts) args1 args2
 
   (* ----------------------------------------------------------------------- *)
@@ -290,7 +346,7 @@ module Meson = struct
     let memory = ref [] in
     fun (gg,(insts,offset,size) as input) ->
       if exists (fun (_,(insts',_,size')) ->
-                     insts = insts' && (size <= size' || !meson_depth))
+                     (size <= size' || !meson_depth) && insts_eq insts insts')
           (!memory)
       then failwith "cachecont"
       else memory := input::(!memory); f input
@@ -302,11 +358,10 @@ module Meson = struct
   let checkan insts (p,a) ancestors =
     let p' = -p in
     let t' = (p',a) in
-    try let ours = assoc p' ancestors in
-        if exists (fun u -> fol_atom_eq insts t' (snd(fst u))) ours
-        then failwith "checkan"
-        else ancestors
-    with Failure "find" -> ancestors
+    let ours = assocd_int p' ancestors [] in
+    if exists (fun u -> fol_atom_eq insts t' (snd(fst u))) ours
+    then failwith "checkan"
+    else ancestors
 
   (* ----------------------------------------------------------------------- *)
   (* Insert new goal's negation in ancestor clause, given refinement.        *)
@@ -329,9 +384,8 @@ module Meson = struct
 
   let rec fol_subst_partial insts tm =
     match tm with
-      Fvar(v) -> (try let t = rev_assoc v insts in
-                      fol_subst_partial insts t
-                  with Failure "find" -> tm)
+      Fvar(v) -> let t = lookup_inst v insts in
+                 if t == no_inst then tm else fol_subst_partial insts t
     | Fnapp(f,args) -> Fnapp(f,map (fol_subst_partial insts) args)
 
   (* ----------------------------------------------------------------------- *)
@@ -342,11 +396,43 @@ module Meson = struct
   let separate_insts offset oldinsts newinsts =
     let locins,globins =
       qpartition (fun (_,v) -> offset <= v) oldinsts newinsts in
-    if globins = oldinsts then
+    if insts_eq globins oldinsts then
       map (fun (t,x) -> fol_subst_partial newinsts t,x) locins,oldinsts
     else
       map (fun (t,x) -> fol_subst_partial newinsts t,x) locins,
       map (fun (t,x) -> fol_subst_partial newinsts t,x) globins
+
+  (* ----------------------------------------------------------------------- *)
+  (* Table of the input clauses, indexed by (signed) predicate code; each    *)
+  (* entry lists the contrapositives for that predicate in order of          *)
+  (* increasing number of hypotheses (see optimize_rules).                   *)
+  (* ----------------------------------------------------------------------- *)
+
+  type meson_rule = (fol_atom list * fol_atom) * (int * thm)
+
+  type rule_table = { rt_bound : int; rt_rules : meson_rule list array }
+
+  let make_rule_table (rules:(int * meson_rule list) list) : rule_table =
+    let bound = itlist (fun (p,_) m -> max (abs p) m) rules 0 in
+    let tab = Array.make (2 * bound + 1) [] in
+    (* Fill in reverse, so the first entry for a predicate wins, as in assoc *)
+    List.iter (fun (p,cls) -> tab.(p + bound) <- cls) (List.rev rules);
+    { rt_bound = bound; rt_rules = tab }
+
+  let rules_of_pred (table:rule_table) (p:int) : meson_rule list =
+    if p > table.rt_bound || p < - table.rt_bound then []
+    else table.rt_rules.(p + table.rt_bound)
+
+  (* The clauses with at most "size" hypotheses: a prefix of the sorted list *)
+
+  let rec rules_within (size:int) (l:meson_rule list) =
+    match l with
+      [] -> l
+    | (((h,_),_) as r)::t ->
+        if List.length h <= size then
+          let t' = rules_within size t in
+          if t' == t then l else r::t'
+        else []
 
   (* ----------------------------------------------------------------------- *)
   (* Perform basic MESON expansion.                                          *)
@@ -380,11 +466,10 @@ module Meson = struct
     let newancestors = insertan insts g ancestors in
     let newstate = (g,newancestors),tup in
     try if !meson_prefine && pr > 0 then failwith "meson_expand" else
-        let arules = assoc pr ancestors in
+        let arules = assoc_int pr ancestors in
         meson_expand_cont 0 arules newstate cont
     with Cut -> failwith "meson_expand" | Failure _ ->
-        try let crules =
-              filter (fun ((h,_),_) -> length h <= size) (assoc pr rules) in
+        try let crules = rules_within size (rules_of_pred rules pr) in
             meson_expand_cont offset crules newstate cont
         with Cut -> failwith "meson_expand"
            | Failure _ -> failwith "meson_expand"
@@ -402,7 +487,7 @@ module Meson = struct
               (cacheconts(fun (gs,(newinsts,newoffset,newsize)) ->
                  let locin,globin = separate_insts offset pinsts newinsts in
                  let g' = Subgoal(g,gs,apprule,offset,locin) in
-                 if globin = insts && gs = [] then
+                 if insts_eq globin insts && gs = [] then
                    try cont(g',(globin,newoffset,size))
                    with Failure _ -> raise Cut
                  else
@@ -497,11 +582,26 @@ module Meson = struct
       if forall (fun (p,_) -> p < 0) flits then
         ((map mk_negated flits,(1,[])),(-1,th))::basics
       else basics in
+    (* This computes the same as itlist (union' eqt o fol_of_hol_clause), *)
+    (* i.e. it keeps the last of each set of duplicates, in their original *)
+    (* order, but uses hashing instead of quadratically many comparisons.  *)
     fun thms ->
-      let rawrules = itlist (union' eqt o fol_of_hol_clause) thms [] in
+      let tab = Hashtbl.create 97 in
+      let keep ((a,(b,_)) as r) acc =
+        (* Upstream: let key = Hashtbl.hash (a,b) in *)
+        let key = (a,b) in
+        let bucket = try Hashtbl.find tab key with Not_found -> [] in
+        if exists (eqt r) bucket then acc
+        else (Hashtbl.replace tab key (r::bucket); r::acc) in
+      let rawrules =
+        itlist (fun th acc -> itlist keep (fol_of_hol_clause th) acc) thms [] in
       let prs = setify (map (fst o snd o fst) rawrules) in
-      let prules =
-        map (fun t -> t,filter ((=) t o fst o snd o fst) rawrules) prs in
+      let groups = Hashtbl.create 17 in
+      List.iter (fun (((_,(p,_)),_) as r) ->
+          Hashtbl.replace groups p
+            (r::(try Hashtbl.find groups p with Not_found -> [])))
+        (List.rev rawrules);
+      let prules = map (fun t -> t,Hashtbl.find groups t) prs in
       let srules = sort (fun (p,_) (q,_) -> abs(p) <= abs(q)) prules in
       srules
 
@@ -557,7 +657,12 @@ module Meson = struct
        [TAUT `(~p ==> p) <=> p`; TAUT `(p ==> ~p) <=> ~p`]
 
   (* ----------------------------------------------------------------------- *)
-  (* Translate back the saved proof into HOL.                                *)
+  (* Translate back the saved proof into HOL. A variable that the proof      *)
+  (* leaves uninstantiated becomes a new variable, the same one at each      *)
+  (* occurrence, numbered upwards from the genvar_index of the clauses ths   *)
+  (* (conclusions and hypotheses). The proof is built from those clauses,    *)
+  (* so the new variables are distinct from all the variables it involves    *)
+  (* and from each other.                                                    *)
   (* ----------------------------------------------------------------------- *)
 
   let meson_to_hol =
@@ -565,23 +670,38 @@ module Meson = struct
       try dest_neg tm with Failure _ -> mk_neg tm in
     let merge_inst (t,x) current =
       (fol_subst current t,x)::current in
-    let rec meson_to_hol insts (Subgoal(g,gs,(n,th),offset,locin)) =
+    let rec meson_to_hol hv insts (Subgoal(g,gs,(n,th),offset,locin)) =
       let newins = itlist merge_inst locin insts in
       let g' = fol_inst newins g in
-      let hol_g = hol_of_literal g' in
-      let ths = map (meson_to_hol newins) gs in
+      let hol_g = hol_of_literal hv g' in
+      let ths = map (meson_to_hol hv newins) gs in
       let hth =
         if equals_thm th TRUTH then ASSUME hol_g else
         let cth = make_hol_contrapos(n,th) in
         if ths = [] then cth else MATCH_MP cth (end_itlist CONJ ths) in
       let ith = PART_MATCH I hth hol_g in
       finish_RULE (DISCH (hol_negate(concl ith)) ith) in
-    meson_to_hol
+    fun ths insts proof ->
+      let next = ref (-1) and newvars = ref [] in
+      let hv v =
+        try hol_of_var v with Failure _ ->
+        try rev_assoc v (!newvars) with Failure _ ->
+        let n = if !next >= 0 then !next else
+                itlist (fun th n -> max n (genvar_index(concl th::hyp th)))
+                       ths 1 in
+        let gv = mk_genvar(n,type_of(hol_of_var(v mod offinc))) in
+        next := n + 1; newvars := (gv,v)::(!newvars); gv in
+      meson_to_hol hv insts proof
 
   (* ----------------------------------------------------------------------- *)
   (* Create equality axioms for all the function and predicate symbols in    *)
   (* a HOL term. Not very efficient (but then neither is throwing them into  *)
   (* automated proof search!)                                                *)
+  (*                                                                         *)
+  (* The variables of an axiom are those of a clause, which are renamed      *)
+  (* apart whenever the clause is used, so like the variables x, y and z of  *)
+  (* the equivalence axioms they need only be distinct from each other and   *)
+  (* from those of the function or predicate itself.                         *)
   (* ----------------------------------------------------------------------- *)
 
   let create_equality_axioms =
@@ -626,8 +746,8 @@ module Meson = struct
                                           else fail())
                                (type_of tm) in
       let ctys = fst(chop_list len atys) in
-      let largs = map genvar ctys
-      and rargs = map genvar ctys in
+      let largs = make_args "x" [tm] ctys
+      and rargs = make_args "y" [tm] ctys in
       let th1 = rev_itlist (C (curry MK_COMB)) (map (ASSUME o mk_eq)
           (zip largs rargs)) (REFL tm) in
       let th2 = if pflag then eq_elim_RULE th1 else th1 in
@@ -649,7 +769,10 @@ module Meson = struct
                equivs@pcongs@fcongs
 
   (* ----------------------------------------------------------------------- *)
-  (* Brand's transformation.                                                 *)
+  (* Brand's transformation. The new variables come from gv, which numbers   *)
+  (* them upwards from the genvar_index of the input clauses (conclusions    *)
+  (* and hypotheses), so they are distinct from each other and from all the  *)
+  (* variables of the clauses that they are added to.                        *)
   (* ----------------------------------------------------------------------- *)
 
   let perform_brand_modification =
@@ -663,15 +786,15 @@ module Meson = struct
       let fn,args = strip_comb tm in
       itlist (subterms_refl lconsts) args (insert tm acc) in
     let CLAUSIFY = CONV_RULE(REWR_CONV(TAUT `a ==> b <=> ~a \/ b`)) in
-    let rec BRAND tms th =
+    let rec BRAND gv tms th =
       if tms = [] then th else
       let tm = hd tms in
-      let gv = genvar (type_of tm) in
-      let eq = mk_eq(gv,tm) in
+      let v = gv (type_of tm) in
+      let eq = mk_eq(v,tm) in
       let th' = CLAUSIFY (DISCH eq (SUBS [SYM (ASSUME eq)] th))
-      and tms' = map (subst [gv,tm]) (tl tms) in
-      BRAND  tms' th' in
-    let BRAND_CONGS th =
+      and tms' = map (subst [v,tm]) (tl tms) in
+      BRAND gv tms' th' in
+    let BRAND_CONGS gv th =
       let lconsts = freesl (hyp th) in
       let lits = disjuncts (concl th) in
       let atoms = map (fun t -> try dest_neg t with Failure _ -> t) lits in
@@ -682,45 +805,49 @@ module Meson = struct
       let uts = itlist
         (itlist (subterms_irrefl lconsts) o snd o strip_comb) eqs acc in
       let sts = sort (fun s t -> not(free_in s t)) uts in
-      BRAND sts th in
-    let BRANDE th =
+      BRAND gv sts th in
+    let BRANDE gv th =
       let tm = concl th in
       let l,r = dest_eq tm in
-      let gv = genvar(type_of l) in
-      let eq = mk_eq(r,gv) in
+      let eq = mk_eq(r,gv(type_of l)) in
       CLAUSIFY(DISCH eq (EQ_MP (AP_TERM (rator tm) (ASSUME eq)) th)) in
     let LDISJ_CASES th lth rth =
       DISJ_CASES th (DISJ1 lth (concl rth)) (DISJ2 (concl lth) rth) in
     let ASSOCIATE = CONV_RULE(REWR_CONV(GSYM DISJ_ASSOC)) in
-    let rec BRAND_TRANS th =
+    let rec BRAND_TRANS gv th =
       let tm = concl th in
       try let l,r = dest_disj tm in
           if is_eq l then
             let lth = ASSUME l in
-            let lth1 = BRANDE lth
-            and lth2 = BRANDE (SYM lth)
-            and rth = BRAND_TRANS (ASSUME r) in
+            let lth1 = BRANDE gv lth in
+            let lth2 = BRANDE gv (SYM lth) in
+            let rth = BRAND_TRANS gv (ASSUME r) in
             map (ASSOCIATE o LDISJ_CASES th lth1) rth @
             map (ASSOCIATE o LDISJ_CASES th lth2) rth
           else
-            let rth = BRAND_TRANS (ASSUME r) in
+            let rth = BRAND_TRANS gv (ASSUME r) in
             map (LDISJ_CASES th (ASSUME l)) rth
       with Failure _ ->
-          if is_eq tm then [BRANDE th; BRANDE (SYM th)]
+          if is_eq tm then
+            let th1 = BRANDE gv th in [th1; BRANDE gv (SYM th)]
           else [th] in
     let find_eqs =
       find_terms (fun t -> try fst(dest_const t) = "="
                            with Failure _ -> false) in
-    let REFLEXATE ths =
+    let REFLEXATE gv ths =
       let eqs = itlist (union o find_eqs o concl) ths [] in
       let tys = map (hd o snd o dest_type o snd o dest_const) eqs in
-      let gvs = map genvar tys in
+      let gvs = map gv tys in
       itlist (fun v acc -> (REFL v)::acc) gvs ths in
     fun ths ->
       if exists (can (find_term is_eq o concl)) ths then
-        let ths' = map BRAND_CONGS ths in
-        let ths'' = itlist (union' equals_thm o BRAND_TRANS) ths' [] in
-        REFLEXATE ths''
+        let n0 = itlist (fun th n -> max n (genvar_index(concl th::hyp th)))
+                        ths 1 in
+        let next = ref n0 in
+        let gv ty = let n = !next in next := n + 1; mk_genvar(n,ty) in
+        let ths' = map (BRAND_CONGS gv) ths in
+        let ths'' = itlist (union' equals_thm o BRAND_TRANS gv) ths' [] in
+        REFLEXATE gv ths''
       else ths
 
   (* ----------------------------------------------------------------------- *)
@@ -781,11 +908,11 @@ module Meson = struct
     if !meson_depth then meson_dcutin := 100001 else ();
     let ths' = if !meson_brand then perform_brand_modification ths
                else ths @ create_equality_axioms (map concl ths) in
-    let rules = optimize_rules(fol_of_hol_clauses ths') in
+    let rules = make_rule_table(optimize_rules(fol_of_hol_clauses ths')) in
     let proof,(insts,_,_) =
       solve_goal rules (!meson_depth) min max inc (1,[]) in
     meson_dcutin := old_dcutin;
-    meson_to_hol insts proof
+    meson_to_hol ths' insts proof
 
   let CONJUNCTS_THEN' ttac cth =
     ttac(CONJUNCT1 cth) THEN ttac(CONJUNCT2 cth)
@@ -805,6 +932,21 @@ module Meson = struct
      (if n > 0 then FIRST_X_ASSUM DISJ_CASES_TAC THEN SPLIT_TAC (n - 1)
       else NO_TAC) ORELSE
      ALL_TAC) g
+
+  (* ----------------------------------------------------------------------- *)
+  (* Strip the outer universal quantifiers of all the assumptions, using new *)
+  (* variables numbered upwards from the genvar_index_goal of the goal, so   *)
+  (* they are distinct from each other and from all the variables of the     *)
+  (* goal, free or bound, hypotheses of the assumptions included.            *)
+  (* ----------------------------------------------------------------------- *)
+
+  let SPEC_ASSUMS_TAC gl =
+    let next = ref (-1) in
+    let SPEC_NEW th =
+      let ty = type_of(fst(dest_forall(concl th))) in
+      let n = if !next >= 0 then !next else genvar_index_goal gl in
+      next := n + 1; SPEC (mk_genvar(n,ty)) th in
+    RULE_ASSUM_TAC(repeat SPEC_NEW) gl
 
 end;;
 
@@ -830,8 +972,7 @@ let GEN_MESON_TAC min max step ths =
   ASM_FOL_TAC THEN
   Meson.SPLIT_TAC (!meson_split_limit) THEN
   RULE_ASSUM_TAC(CONV_RULE(PRENEX_CONV THENC WEAK_CNF_CONV)) THEN
-  RULE_ASSUM_TAC(repeat
-   (fun th -> SPEC(genvar(type_of(fst(dest_forall(concl th))))) th)) THEN
+  Meson.SPEC_ASSUMS_TAC THEN
   REPEAT (FIRST_X_ASSUM (Meson.CONJUNCTS_THEN' ASSUME_TAC)) THEN
   RULE_ASSUM_TAC(CONV_RULE(ASSOC_CONV DISJ_ASSOC)) THEN
   REPEAT (FIRST_X_ASSUM SUBST_VAR_TAC) THEN

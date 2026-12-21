@@ -74,7 +74,9 @@ let pp_rat r =
 
 let string_of_float = Cake.Double.toString;;
 
-let int_of_string = Cake.Option.valOf o Cake.Int.fromString;;
+let int_of_string s = match Cake.Int.fromString s with
+  | Some n -> n
+  | None -> failwith "int_of_string";;
 
 (* Left shifting integers. HOL Light expects these to not be bigints, so I
    suppose we can just map in and out of word64. *)
@@ -178,6 +180,7 @@ let open_in name =
 
 let open_in_bin = open_in;;
 
+(* Known issue: the output functions raise CakeML's Bad_file_name and InvalidFD where OCaml raises Sys_error or, closing twice, does nothing. *)
 let open_out name = Text_io.openOut name;;
 
 let stdout = Text_io.stdOut;;
@@ -297,8 +300,6 @@ module Candle = struct
   let lazy_from_fun f = Lazy_cell (ref (Lazy_delayed f))
 end;;
 
-exception Assert_failure of (string * int * int);;
-
 module Lazy = struct
   type 'a t = 'a Candle.lazy_t
   exception Undefined
@@ -324,6 +325,13 @@ let pp_exn e =
         [Pretty_printer.tuple [Pretty_printer.pp_string f;
            Pretty_printer.token (string_of_int l);
            Pretty_printer.token (string_of_int c)]]
+  | Match_failure ("", 0, 0) ->
+      Pretty_printer.token "Match_failure (no pattern matched; Candle does not record the location)"
+  | Match_failure (f, l, c) ->
+      Pretty_printer.app_block "Match_failure"
+        [Pretty_printer.tuple [Pretty_printer.pp_string f;
+           Pretty_printer.token (string_of_int l);
+           Pretty_printer.token (string_of_int c)]]
   | Lazy.Undefined -> Pretty_printer.token "Lazy.Undefined"
   | _ -> pp_exn e;;
 
@@ -333,14 +341,17 @@ module Bytes = struct
        additionally, OCaml returns an uninitialized sequence with
        arbitrary bytes. *)
   let create n =
-    if n < 0 then invalid_arg "Bytes.create: negative argument" else
+    if n < 0 then invalid_arg "Bytes.create" else
       Cake.Word8_array.array n (Cake.Word8.fromInt 0)
-  (* NOTE OCaml can raise Invalid_argument in get, set, blit_string.
-       Unsure how the CakeML handle out-of-bounds accesses. *)
-  let get s n = Cake.Word8_array.sub s n
-  let set s n c = Cake.Word8_array.update s n c
+  let get s n = try Cake.Word8_array.sub s n
+    with Subscript -> invalid_arg "index out of bounds"
+  let set s n c = try Cake.Word8_array.update s n c
+    with Subscript -> invalid_arg "index out of bounds"
   let blit_string src src_pos dst dst_pos len =
-    Cake.Word8_array.copyVec src src_pos len dst dst_pos
+    if len < 0 || src_pos < 0 || src_pos > Cake.String.size src - len
+       || dst_pos < 0 || dst_pos > length dst - len
+    then invalid_arg "String.blit / Bytes.blit_string"
+    else Cake.Word8_array.copyVec src src_pos len dst dst_pos
   let to_string s = Cake.Word8_array.substring s 0 (length s)
 
   let set_uint64_le b i v =
@@ -394,7 +405,7 @@ module Float = struct
     else if Cake.Double.(>) x y then 1
     else 0
   let of_string s = match Cake.Double.fromString s with
-    | None -> failwith "Float.of_string"
+    | None -> failwith "float_of_string"
     | Some x -> x
   let frexp =
     let bytes = Bytes.create 16 in
@@ -417,12 +428,12 @@ module List = struct
     | Some x -> x
   let nth l i =
     if i < 0 then raise (Invalid_argument "List.nth")
-    else if i >= Cake.List.length l then raise (Failure "List.nth")
+    else if i >= Cake.List.length l then raise (Failure "nth")
     else Cake.List.nth l i
   let for_all f l = Cake.List.all f l
   let iter f xs = Cake.List.app f xs
   let hd = function
-    | [] -> failwith "List.hd"
+    | [] -> failwith "hd"
     | h :: _ -> h
   let rec assoc key = function
     | [] -> raise Not_found
@@ -441,7 +452,7 @@ module List = struct
     match xs, ys with
     | [], [] -> []
     | x :: xs', y :: ys' -> f x y :: map2 f xs' ys'
-    | _ -> invalid_arg "map2: lists must have equal length"
+    | _ -> invalid_arg "List.map2"
   let mapi f l = Cake.List.mapi f l
   let rec fold_left2 f acc l1 l2 =
     match l1, l2 with
@@ -486,12 +497,12 @@ end;;
 
 module String = struct
   let make n c =
-    if n < 0 then raise (Invalid_argument "String.make")
+    if n < 0 then raise (Invalid_argument "Bytes.create")
     else Cake.String.implode (Cake.List.tabulate n (fun _ -> c))
   let sub s pos len = try Cake.String.substring s pos len
-    with Subscript -> raise (Invalid_argument "String.sub")
+    with Subscript -> raise (Invalid_argument "String.sub / Bytes.sub")
   let get s i = try Cake.String.sub s i
-    with Subscript -> raise (Invalid_argument "String.get")
+    with Subscript -> raise (Invalid_argument "index out of bounds")
   let length s = Cake.String.size s;;
   let compare x y = Candle.ordering_to_int Cake.String.compare x y
   let escaped s = Cake.String.escape_str s
@@ -500,6 +511,51 @@ module String = struct
     let up c = let n = Cake.Char.ord c in
       if n >= 97 && n <= 122 then Cake.Char.chr (n - 32) else c in
     Cake.String.implode (Cake.List.map up (Cake.String.explode s))
+  (* Searches for a character, with OCaml's exceptions: Not_found when it is
+     absent, Invalid_argument when the start is not a position of the
+     string. Forward searches use CakeML's String.findi. *)
+  let index_from_opt s i c =
+    if i < 0 || i > Cake.String.size s
+    then raise (Invalid_argument "String.index_from_opt / Bytes.index_from_opt")
+    else Cake.String.findi (fun d -> d = c) i s
+  let index_from s i c =
+    if i < 0 || i > Cake.String.size s
+    then raise (Invalid_argument "String.index_from / Bytes.index_from")
+    else match Cake.String.findi (fun d -> d = c) i s with
+      | Some j -> j
+      | None -> raise Not_found
+  let index_opt s c = Cake.String.findi (fun d -> d = c) 0 s
+  let index s c = match index_opt s c with
+    | Some j -> j
+    | None -> raise Not_found
+  let rindex_from_opt s i c =
+    if i < -1 || i >= Cake.String.size s
+    then raise (Invalid_argument "String.rindex_from_opt / Bytes.rindex_from_opt")
+    else
+      let rec back j =
+        if j < 0 then None
+        else if Cake.String.sub s j = c then Some j
+        else back (j - 1) in
+      back i
+  let rindex_from s i c =
+    if i < -1 || i >= Cake.String.size s
+    then raise (Invalid_argument "String.rindex_from / Bytes.rindex_from")
+    else match rindex_from_opt s i c with
+      | Some j -> j
+      | None -> raise Not_found
+  let rindex_opt s c = rindex_from_opt s (Cake.String.size s - 1) c
+  let rindex s c = match rindex_opt s c with
+    | Some j -> j
+    | None -> raise Not_found
+  let contains_from s i c =
+    if i < 0 || i > Cake.String.size s
+    then raise (Invalid_argument "String.contains_from / Bytes.contains_from")
+    else Cake.String.findi (fun d -> d = c) i s <> None
+  let contains s c = index_opt s c <> None
+  let rcontains_from s i c =
+    if i < 0 || i >= Cake.String.size s
+    then raise (Invalid_argument "String.rcontains_from / Bytes.rcontains_from")
+    else rindex_from_opt s i c <> None
   (* TODO Painful use of Word64s which are always boxed; prime candidate for
      writing in Pancake that's embedded, once that's possible. At that point,
      it should probably move to CakeML as well. *)
@@ -513,16 +569,23 @@ module String = struct
 end;;
 
 module Array = struct
-  let make n x = Cake.Array.array n x
+  let make n x =
+    if n < 0 then raise (Invalid_argument "Array.make") else Cake.Array.array n x
   let length a = Cake.Array.length a
   let set a n x = try Cake.Array.update a n x
-    with Subscript -> raise (Invalid_argument "Array.set")
+    with Subscript -> raise (Invalid_argument "index out of bounds")
   let get a n = try Cake.Array.sub a n
-    with Subscript -> raise (Invalid_argument "Array.get")
+    with Subscript -> raise (Invalid_argument "index out of bounds")
   let fold_left f init a = Cake.Array.foldl (fun x y -> f y x) init a
   let of_list l = Cake.Array.fromList l
   let map f a =
     Cake.Array.tabulate (Cake.Array.length a) (fun i -> f (Cake.Array.sub a i))
+  let mapi f a =
+    Cake.Array.tabulate (Cake.Array.length a) (fun i -> f i (Cake.Array.sub a i))
+  let sub a pos len =
+    if pos < 0 || len < 0 || pos > Cake.Array.length a - len
+    then raise (Invalid_argument "Array.sub")
+    else Cake.Array.tabulate len (fun i -> Cake.Array.sub a (pos + i))
   let init n f =
     if n < 0 then raise (Invalid_argument "Array.init")
     else Cake.Array.tabulate n f

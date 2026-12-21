@@ -50,8 +50,14 @@ structure CandleExpressions = struct
         NExpr => unary NESeq "Impossible: nExpr"
       | NEUnclosed => dispatch [NEIf,NELet,NELetRec,NEMatch,NEFun,NEFunction,NETry,NEWhile,NEFor,NEApp]
           "Expected an expression non-terminal" "Impossible: nEUnclosed"
-      | NEList => (case args of lb::rest => bind (expect_tok lb LbrackT) (fn _ =>
-          fmap build_list_exp (ptree_ExprList rest)) | _ => err "Impossible: nEList")
+      | NEList => (case args of lb::rest => choice
+          (bind (expect_tok lb LbrackT) (fn _ =>
+            fmap build_list_exp (ptree_ExprList RbrackT rest)))
+          (fn _ => bind (expect_tok lb LlbrackT) (fn _ =>
+            fmap (fn xs => build_funapp (Ast.Ident (Ast.Long "Array" (Ast.Short "of_list")))
+                    [build_list_exp xs])
+              (ptree_ExprList RlbrackT rest)))
+        | _ => err "Impossible: nEList")
       | NEBase => (case args of
           [lp,rp] => choice
             (bind (check_tokens [(lp,LparT),(rp,RparT)]) (fn _ => Inr (Ast.Con None [])))
@@ -244,6 +250,10 @@ structure CandleExpressions = struct
           fmap (fn x => (nm,[],annot_exp l x t)) (ptree_Expr NExpr e))))
       | [id,eq,e] => bind (expect_tok eq EqualT) (fn _ => bind (ptree_ValueName id) (fn nm =>
           fmap (fn x => (nm,[],x)) (ptree_Expr NExpr e)))
+      (* (f : t) = e, the same binding as f : t = e *)
+      | [lp,id,c,ty,rp,eq,e] => bind (check_tokens [(lp,LparT),(c,ColonT),(rp,RparT),(eq,EqualT)]) (fn _ =>
+          bind (ptree_ValueName id) (fn nm => bind (ptree_Type ty) (fn t =>
+          fmap (fn x => (nm,[],annot_exp l x t)) (ptree_Expr NExpr e))))
       | _ => Inl (l,"Impossible: nLetRecBinding") end
   and ptree_LetRecBindings pt = case pt of Lf (_,l) => Inl (l,"Expected a list of let rec bindings non-terminal")
     | Nd (n,l) args => if n <> Inl NLetRecBindings then Inl (l,"Expected a list of let rec bindings non-terminal")
@@ -293,10 +303,10 @@ structure CandleExpressions = struct
     | Nd (n,l) args => if n <> Inl NPatternMatch then Inl (l,"Expected a pattern-match non-terminal")
       else case args of [b,ms] => bind (expect_tok b BarT) (fn _ => ptree_PatternMatches ms)
       | [ms] => ptree_PatternMatches ms | _ => Inl (l,"Impossible: nPatternMatch")
-  and ptree_ExprList pts = case pts of [] => Inl (unknown_loc,"Expression lists cannot be empty")
-    | [t] => bind (expect_tok t RbrackT) (fn _ => Inr [])
-    | x::xs => choice (bind (expect_tok x SemiT) (fn _ => ptree_ExprList xs))
-        (fn _ => bind (ptree_Expr NEIf x) (fn e => fmap (fn es => e::es) (ptree_ExprList xs)))
+  and ptree_ExprList close pts = case pts of [] => Inl (unknown_loc,"Expression lists cannot be empty")
+    | [t] => bind (expect_tok t close) (fn _ => Inr [])
+    | x::xs => choice (bind (expect_tok x SemiT) (fn _ => ptree_ExprList close xs))
+        (fn _ => bind (ptree_Expr NEIf x) (fn e => fmap (fn es => e::es) (ptree_ExprList close xs)))
   and ptree_ExprCommas pts = case pts of [] => Inr []
     | x::xs => choice (bind (expect_tok x CommaT) (fn _ => ptree_ExprCommas xs))
         (fn _ => bind (ptree_Expr NEHolInfix x) (fn e => fmap (fn es => e::es) (ptree_ExprCommas xs)))

@@ -20,10 +20,11 @@ structure CandleExpressionSupport = struct
     else if s = "||" then Ast.Log Ast.Orelse x y
     else Ast.App Ast.Opapp [Ast.App Ast.Opapp [Ast.Ident (Ast.Short s),x],y];
   (* assert e raises Assert_failure when e is false; assert false has any
-     type. The location in the exception is not tracked: ("", 0, 0). *)
+     type. The location in the exception is not tracked: ("", 0, 0). The
+     exception is Candle's own (repl_glue.cml), whatever the program declares
+     under that name, as in OCaml. *)
   fun build_assert x =
-    let val fail = Ast.Raise (Ast.Con (Some (Ast.Short "Assert_failure"))
-          [Ast.Con None [Ast.Lit (Ast.Strlit ""),Ast.Lit (Ast.Intlit 0),Ast.Lit (Ast.Intlit 0)]])
+    let val fail = Ast.Raise (Ast.Ident (Ast.Long "CandleExceptions" (Ast.Short "assert_failure")))
     in case x of
         Ast.Con (Some (Ast.Short "False")) [] => fail
       | _ => Ast.If x (Ast.Con None []) fail
@@ -174,6 +175,31 @@ structure CandleExpressionSupport = struct
             in fmap (fn id => Ast.Con (Some id)
                  (case vals of _::_::_ => [Ast.Con None vals] | _ => vals))
                  (path_to_ns l (q @ [cn])) end);
+  (* Matching. A match that no row accepts raises Match_failure, as in
+     OCaml; Candle does not record the location, and the exception is
+     Candle's own (repl_glue.cml), whatever the program declares under that
+     name. Invariant: every match on a pattern of the program is built by
+     closed_mat, which ends it with a row raising Match_failure unless its
+     last row cannot fail. The parser has no types, so the row is also added
+     after a match exhaustive over a datatype, where it is never reached.
+     The matches the parser generates for record update (build_plain_update)
+     and for record accessors (declarations.cml) are plain: only a program
+     OCaml rejects reaches their failure. *)
+  val match_fail = Ast.Raise (Ast.Ident (Ast.Long "CandleExceptions" (Ast.Short "match_failure")));
+  (* Patterns that match every value of their type. A constructor pattern
+     is not one, a record's included: the constructor may be one of several
+     (an inline record). *)
+  fun irrefutable p = case p of
+      Ast.Pvar _ => True
+    | Ast.Pany => True
+    | Ast.Pcon None ps => List.all irrefutable ps
+    | Ast.Pref q => irrefutable q
+    | Ast.Pas q _ => irrefutable q
+    | Ast.Ptannot q _ => irrefutable q
+    | _ => False;
+  fun closed_mat x rows = Ast.Mat x (case List.rev rows of
+      (p,_)::_ => if irrefutable p then rows else rows @ [(Ast.Pany,match_fail)]
+    | [] => [(Ast.Pany,match_fail)]);
   fun build_plain_update l x upds = case upds of [] => Inl (l,"Empty record update")
     | (r,_)::rs => (case lookup_record r (List.map fst rs) of
         Inl msg => Inl (l,msg)
@@ -200,15 +226,20 @@ structure CandleExpressionSupport = struct
   fun mk_record_match_aux recv cons body fields = case fields of [] => body
     | f::fs => Ast.Let (Some f) (build_record_proj cons f (Ast.Ident (Ast.Short recv)))
         (mk_record_match_aux recv cons body fs);
-  fun mk_record_match cons fs recv body = Ast.Mat (Ast.Ident (Ast.Short recv))
+  fun mk_record_match cons fs recv body = closed_mat (Ast.Ident (Ast.Short recv))
     [(Ast.Pcon (Some cons) [Ast.Pany],mk_record_match_aux recv cons body fs)];
   fun build_match_row mvar row = case row of
       (Inl (c,fs),x) => (Ast.Pcon (Some c) [Ast.Pany],mk_record_match c fs mvar x)
     | (Inr p,x) => (p,x);
+  (* (), or Match_failure when the variable v does not match p. *)
+  fun pattern_check p v = closed_mat (Ast.Ident (Ast.Short v)) [(p,Ast.Con None [])];
+  (* x, or Match_failure when it does not match p. *)
+  fun checked_let p x = Ast.Let (Some " t") x
+    (closed_mat (Ast.Ident (Ast.Short " t")) [(p,Ast.Ident (Ast.Short " t"))]);
   (* Each parameter is the list of alternatives of its or-pattern; a
      parameter with several matches them in turn, each row with its own copy
      of the body, as match arms do. *)
-  fun match_param alts b = Ast.Mat (Ast.Ident (Ast.Short ""))
+  fun match_param alts b = closed_mat (Ast.Ident (Ast.Short ""))
     (List.map (fn p => build_match_row "" (p,b)) alts);
   fun build_fun_lam body pats = List.foldr (fn alts => fn b => case alts of
       [Inr (Ast.Pvar x)] => Ast.Fun x b
@@ -222,7 +253,7 @@ structure CandleExpressionSupport = struct
       Inl (Inl (c,fs),x) => Ast.Let (Some " r") x (mk_record_match c fs " r" rest)
     | Inl (Inr (Ast.Pvar v),x) => Ast.Let (Some v) x rest
     | Inl (Inr Ast.Pany,x) => Ast.Let None x rest
-    | Inl (Inr p,x) => Ast.Mat x [(p,rest)]
+    | Inl (Inr p,x) => closed_mat x [(p,rest)]
     | Inr (f,ps,bd) => Ast.Let (Some f) (build_fun_lam bd ps) rest;
   fun pat_vars p = case p of
       Ast.Pvar v => [v]
@@ -267,17 +298,16 @@ structure CandleExpressionSupport = struct
     let val (firsts,seconds) = simultaneous binds
     in List.foldr bind_one body (firsts @ seconds) end;
   fun smartMat mvar rows = case rows of [(Inr Ast.Pany,y)] => y
-    | _ => Ast.Mat (Ast.Ident (Ast.Short mvar)) (List.map (build_match_row mvar) rows);
+    | _ => closed_mat (Ast.Ident (Ast.Short mvar)) (List.map (build_match_row mvar) rows);
   (* Each row is (alternatives, body, guard), the rows in reverse order. A
      guarded row matches its alternatives in order and tests the guard on
      the first that matches; if the guard fails, matching continues with
-     the next row, as in OCaml. With no next row, the match fails: Bind, as
-     for any match in CakeML. *)
+     the next row, as in OCaml. With no next row, the match fails. *)
   fun build_pmatch mvar acc rows = case rows of [] => smartMat mvar acc
     | (ps,e,None)::rest => build_pmatch mvar (List.map (fn p => (p,e)) ps @ acc) rest
     | (ps,e,Some guard)::rest =>
         let val mexp = case acc of
-                [] => Ast.Raise (Ast.Con (Some (Ast.Short "Bind")) [])
+                [] => match_fail
               | _ => smartMat mvar acc
             val call = Ast.App Ast.Opapp [Ast.Ident (Ast.Short " p"),Ast.Con None []]
             val mat = smartMat mvar
@@ -287,7 +317,7 @@ structure CandleExpressionSupport = struct
   fun build_match x rows = Ast.Let (Some " m") x
     (if List.exists (fn (_,_,g) => Option.isSome g) rows then
        build_pmatch " m" [] (List.rev rows)
-     else Ast.Mat (Ast.Ident (Ast.Short " m"))
+     else closed_mat (Ast.Ident (Ast.Short " m"))
        (List.concat (List.map (fn (ps,e,_) =>
           List.map (fn p => build_match_row " m" (p,e)) ps) rows)));
   fun build_handle x rows = Ast.Handle x [(Ast.Pvar " e",build_pmatch " e" []

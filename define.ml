@@ -34,7 +34,7 @@ let CASEWISE_CASES = prove
     (CASEWISE clauses c x = @y. T)`,
   MATCH_MP_TAC list_INDUCT THEN
   REWRITE_TAC[MEM; CASEWISE; FORALL_PAIR_THM; PAIR_EQ] THEN
-  REPEAT STRIP_TAC THEN COND_CASES_TAC THEN ASM_MESON_TAC[]);;
+  REPEAT STRIP_TAC THEN COND_CASES_TAC THEN ASM_SMT_TAC[]);;
 
 let CASEWISE_WORKS = prove
  (`!clauses c:C.
@@ -42,7 +42,7 @@ let CASEWISE_WORKS = prove
                       ==> (t c x = t' c y))
      ==> ALL (\(s:P->A,t). !x. CASEWISE clauses c (s x) :B = t c x) clauses`,
   REWRITE_TAC[GSYM ALL_MEM; FORALL_PAIR_THM] THEN
-  MESON_TAC[CASEWISE_CASES]);;
+  SMT_TAC[CASEWISE_CASES]);;
 
 (* ------------------------------------------------------------------------- *)
 (* Various notions of admissibility, with tail recursion and preconditions.  *)
@@ -93,13 +93,13 @@ let ADMISSIBLE_COMB = prove
  (`!(<<) p s:P->A g:(A->B)->P->C->D y:(A->B)->P->C.
         admissible(<<) p s g /\ admissible(<<) p s y
         ==> admissible(<<) p s (\f x. (g f x) (y f x))`,
-  SIMP_TAC[admissible] THEN MESON_TAC[]);;
+  SMT_TAC[admissible]);;
 
 let ADMISSIBLE_RAND = prove
  (`!(<<) p s:P->A g:P->C->D y:(A->B)->P->C.
         admissible(<<) p s y
         ==> admissible(<<) p s (\f x. (g x) (y f x))`,
-  SIMP_TAC[admissible] THEN MESON_TAC[]);;
+  SMT_TAC[admissible]);;
 
 let ADMISSIBLE_LAMBDA = prove
  (`!(<<) p s:P->A t:(A->B)->C->P->bool.
@@ -120,18 +120,14 @@ let ADMISSIBLE_COND = prove
         admissible(<<) (\f x. p f x /\ P f x) s h /\
         admissible(<<) (\f x. p f x /\ ~P f x) s k
         ==> admissible(<<) p s (\f x:P. if P f x then h f x else k f x)`,
-  REPEAT GEN_TAC THEN
-  REWRITE_TAC[admissible; AND_FORALL_THM] THEN
-  REPEAT(MATCH_MP_TAC MONO_FORALL THEN GEN_TAC) THEN
-  DISCH_THEN(fun th -> STRIP_TAC THEN MP_TAC th) THEN
-  ASM_REWRITE_TAC[] THEN ASM_MESON_TAC[]);;
+  SMT_TAC[admissible]);;
 
 let ADMISSIBLE_MATCH = prove
  (`!(<<) p s e c.
         admissible(<<) p s e /\ admissible(<<) p s (\f x. c f x (e f x))
         ==> admissible(<<) p s (\f x:P. _MATCH (e f x) (c f x))`,
   REWRITE_TAC[admissible; _MATCH] THEN
-  REPEAT STRIP_TAC THEN REPEAT COND_CASES_TAC THEN ASM_MESON_TAC[]);;
+  REPEAT STRIP_TAC THEN REPEAT COND_CASES_TAC THEN ASM_SMT_TAC[]);;
 
 let ADMISSIBLE_SEQPATTERN = prove
  (`!(<<) p s c1 c2 e.
@@ -141,7 +137,7 @@ let ADMISSIBLE_SEQPATTERN = prove
         admissible(<<) (\f x. p f x /\ ~(?y. c1 f x (e f x) y)) s
                        (\f x. c2 f x (e f x))
         ==> admissible(<<) p s (\f x. _SEQPATTERN (c1 f x) (c2 f x) (e f x))`,
-  REWRITE_TAC[_SEQPATTERN; admissible] THEN MESON_TAC[]);;
+  REWRITE_TAC[_SEQPATTERN; admissible] THEN SMT_TAC[]);;
 
 let ADMISSIBLE_UNGUARDED_PATTERN = prove
  (`!(<<) p s pat e t y.
@@ -152,12 +148,7 @@ let ADMISSIBLE_UNGUARDED_PATTERN = prove
         ==> admissible(<<) p s
              (\f x:P. _UNGUARDED_PATTERN (GEQ (pat f x) (e f x))
                                          (GEQ (t f x) (y f x)))`,
-  REPEAT GEN_TAC THEN
-  REWRITE_TAC[admissible; FORALL_PAIR_THM; _UNGUARDED_PATTERN] THEN
-  REWRITE_TAC[GEQ_DEF] THEN REPEAT STRIP_TAC THEN
-  MATCH_MP_TAC(TAUT `(a <=> a') /\ (a /\ a' ==> (b <=> b'))
-                     ==> (a /\ b <=> a' /\ b')`) THEN
-  ASM_MESON_TAC[]);;
+  SMT_TAC[GEQ_DEF; _UNGUARDED_PATTERN; admissible]);;
 
 let ADMISSIBLE_GUARDED_PATTERN = prove
  (`!(<<) p s pat q e t y.
@@ -177,7 +168,7 @@ let ADMISSIBLE_GUARDED_PATTERN = prove
                             ==> (a /\ b <=> a' /\ b')`) THEN
          REPEAT STRIP_TAC) THEN
   TRY(MATCH_MP_TAC(MESON[] `x = x' /\ y = y' ==> (x = y <=> x' = y')`)) THEN
-  ASM_MESON_TAC[]);;
+  ASM_SMT_TAC[]);;
 
 let ADMISSIBLE_NSUM = prove
  (`!(<<) p:(B->C)->P->bool s:P->A h a b.
@@ -185,7 +176,7 @@ let ADMISSIBLE_NSUM = prove
                        (\(k,x). s x) (\f (k,x). h f x k)
    ==> admissible(<<) p s (\f x. nsum(a(x)..b(x)) (h f x))`,
   REWRITE_TAC[admissible; FORALL_PAIR_THM] THEN REPEAT STRIP_TAC THEN
-  MATCH_MP_TAC NSUM_EQ_NUMSEG THEN ASM_MESON_TAC[]);;
+  MATCH_MP_TAC NSUM_EQ_NUMSEG THEN ASM_SMT_TAC[]);;
 
 let ADMISSIBLE_SUM = prove
  (`!(<<) p:(B->C)->P->bool s:P->A h a b.
@@ -193,7 +184,7 @@ let ADMISSIBLE_SUM = prove
                        (\(k,x). s x) (\f (k,x). h f x k)
    ==> admissible(<<) p s (\f x. sum(a(x)..b(x)) (h f x))`,
   REWRITE_TAC[admissible; FORALL_PAIR_THM] THEN REPEAT STRIP_TAC THEN
-  MATCH_MP_TAC SUM_EQ_NUMSEG THEN ASM_MESON_TAC[]);;
+  MATCH_MP_TAC SUM_EQ_NUMSEG THEN ASM_SMT_TAC[]);;
 
 let ADMISSIBLE_MAP = prove
  (`!(<<) p s h l.
@@ -268,8 +259,8 @@ let SUPERADMISSIBLE_COND = prove
   REWRITE_TAC[superadmissible; admissible] THEN REPEAT GEN_TAC THEN
   DISCH_THEN(CONJUNCTS_THEN2 ASSUME_TAC MP_TAC) THEN
   DISCH_THEN(fun th -> DISCH_TAC THEN CONJUNCTS_THEN MP_TAC th) THEN
-  ANTS_TAC THENL [ASM_MESON_TAC[]; ALL_TAC] THEN
-  DISCH_THEN(fun th -> ANTS_TAC THENL [ASM_MESON_TAC[]; MP_TAC th]) THEN
+  ANTS_TAC THENL [ASM_SMT_TAC[]; ALL_TAC] THEN
+  DISCH_THEN(fun th -> ANTS_TAC THENL [ASM_SMT_TAC[]; MP_TAC th]) THEN
   REWRITE_TAC[tailadmissible] THEN
   REWRITE_TAC[LEFT_IMP_EXISTS_THM; RIGHT_IMP_FORALL_THM] THEN
   MAP_EVERY X_GEN_TAC
@@ -290,7 +281,7 @@ let SUPERADMISSIBLE_COND = prove
   REWRITE_TAC[IMP_IMP; AND_FORALL_THM] THEN
   REPEAT(MATCH_MP_TAC MONO_FORALL THEN GEN_TAC) THEN
   DISCH_THEN(fun th -> DISCH_TAC THEN MP_TAC th) THEN
-  ASM_REWRITE_TAC[] THEN ASM_MESON_TAC[]);;
+  ASM_REWRITE_TAC[] THEN ASM_SMT_TAC[]);;
 
 let SUPERADMISSIBLE_MATCH_SEQPATTERN = prove
  (`!(<<) p s c1 c2 e.
@@ -345,7 +336,7 @@ let SUPERADMISSIBLE_MATCH_GUARDED_PATTERN = prove
    `!f:A->B x:P.
      p f x ==> ((?!v. ?t:Q. pat t:D = e x /\ q x t /\ f(arg x t) = v) <=>
                 ?t. pat t = e x /\ q x t)`
-   (fun th -> SIMP_TAC[th]) THENL [ASM_MESON_TAC[]; ALL_TAC] THEN
+   (fun th -> SIMP_TAC[th]) THENL [ASM_SMT_TAC[]; ALL_TAC] THEN
   MAP_EVERY EXISTS_TAC
    [`\(f:A->B) x:P. p f x /\ ?t:Q. pat t:D = e x /\ q x t`;
     `\f:A->B x:P. arg x (@t. (pat:Q->D) t = e x /\ q x t):A`;
@@ -367,7 +358,7 @@ let WF_REC_TAIL_GENERAL' = prove
          (!f x. H f x = if P f x then f(G f x) else H' f x)
          ==> ?f. !x. f x = H f x`,
   REPEAT STRIP_TAC THEN ASM_REWRITE_TAC[] THEN
-  MATCH_MP_TAC WF_REC_TAIL_GENERAL THEN ASM_MESON_TAC[]);;
+  MATCH_MP_TAC WF_REC_TAIL_GENERAL THEN ASM_SMT_TAC[]);;
 
 let WF_REC_CASES = prove
  (`!(<<) clauses.
@@ -407,7 +398,7 @@ let WF_REC_CASES = prove
      if ?y:P. s y = x then G2 f (@y. s y = x) else G1 f x:A` THEN
   EXISTS_TAC `\f:A->B x:A. if ?y:P. s y = x
                            then H2 f (@y. s y = x) else H1 f x:B` THEN
-  ASM_MESON_TAC[]);;
+  ASM_SMT_TAC[]);;
 
 let WF_REC_CASES' = prove
  (`!(<<) clauses.
@@ -427,7 +418,7 @@ let RECURSION_CASEWISE = prove
   DISCH_THEN(CONJUNCTS_THEN2 MP_TAC ASSUME_TAC) THEN
   DISCH_THEN(CHOOSE_THEN (MP_TAC o MATCH_MP WF_REC_CASES')) THEN
   MATCH_MP_TAC MONO_EXISTS THEN REPEAT STRIP_TAC THEN
-  ASM_REWRITE_TAC[] THEN ASM_MESON_TAC[CASEWISE_WORKS]);;
+  ASM_REWRITE_TAC[] THEN ASM_SMT_TAC[CASEWISE_WORKS]);;
 
 let RECURSION_CASEWISE_PAIRWISE = prove
  (`!clauses.
@@ -443,7 +434,7 @@ let RECURSION_CASEWISE_PAIRWISE = prove
                  ALL (\x. P x x) l /\ PAIRWISE P l`,
     REWRITE_TAC[IMP_CONJ; RIGHT_FORALL_IMP_THM; GSYM ALL_MEM] THEN
     REPEAT GEN_TAC THEN DISCH_TAC THEN LIST_INDUCT_TAC THEN
-    REWRITE_TAC[PAIRWISE; MEM; GSYM ALL_MEM] THEN ASM_MESON_TAC[])
+    REWRITE_TAC[PAIRWISE; MEM; GSYM ALL_MEM] THEN ASM_SMT_TAC[])
   and paired_lambda = prove
    (`(\x. P x) = (\(a,b). P (a,b))`,
     REWRITE_TAC[FUN_EQ_THM; FORALL_PAIR_THM]) in
@@ -746,7 +737,7 @@ let instantiate_casewise_recursion,
       let dty = end_itlist (fun ty1 ty2 -> mk_type("prod",[ty1;ty2])) domtys in
       let f' = variant (frees tm)
                        (mk_var(fst(dest_var f),mk_fun_ty dty ranty)) in
-      let gvs = map genvar domtys in
+      let gvs = genvars [tm; f'] domtys in
       let f'' = list_mk_abs(gvs,mk_comb(f',end_itlist (curry mk_pair) gvs)) in
       let def' = subst [f'',f] def in
       let th1 = EXISTS (tm,f'') (ASSUME def')
@@ -761,7 +752,8 @@ let instantiate_casewise_recursion,
       let lefts,rights = unzip(map dest_eq eqs) in
       let arglists = map (snd o strip_comb) lefts in
       let parms0 = freesl(unions arglists) in
-      let parms = if parms0 <> [] then parms0 else [genvar aty] in
+      let parms = if parms0 <> [] then parms0
+                  else [mk_genvar(genvar_index [def],aty)] in
       let parm = end_itlist (curry mk_pair) parms in
       let ss = map (fun a -> mk_gabs(parm,end_itlist (curry mk_pair) a))
                    arglists
@@ -787,12 +779,21 @@ let instantiate_casewise_recursion,
                     itlist GEN avs (PART_MATCH I th tbod)) ths3 cjs in
       let th5 = SIMPLE_EXISTS f (end_itlist CONJ ths4) in
       let th6 = PROVE_HYP th2 (SIMPLE_CHOOSE f th5) in
+      (* The inner quantifier of "!x y. ..." is split into variables named   *)
+      (* apart from parms, as the kernel would rename them when x is split:  *)
+      (* with the names of parms, splitting x renames every one of them, and *)
+      (* the kernel substitutes twice at each renamed binder, which takes    *)
+      (* time exponential in the number of parms.                            *)
+      let rewr_forall_apart tm =
+        let parms' = variants (parms @ frees tm) parms in
+        let parm' = end_itlist (curry mk_pair) parms' in
+        BINDER_CONV (REWR_CONV(FORALL_PAIR_CONV parm' parms')) tm in
       let th7 =
        (RAND_CONV(COMB2_CONV
             (RAND_CONV (LAND_CONV (GABS_CONV(BINDER_CONV
-                     (BINDER_CONV(rewr_forall_th) THENC rewr_forall_th)))))
+                     (rewr_forall_apart THENC rewr_forall_th)))))
             (LAND_CONV (funpow 2 GABS_CONV(BINDER_CONV
-                     (BINDER_CONV(rewr_forall_th) THENC
+                     (rewr_forall_apart THENC
                       rewr_forall_th))))) THENC
         ELIM_LISTOPS_CONV) (hd(hyp th6)) in
       let th8 = PROVE_HYP (UNDISCH(snd(EQ_IMP_RULE th7))) th6 in
@@ -821,7 +822,8 @@ let instantiate_casewise_recursion,
       let lefts,rights = unzip(map dest_eq eqs) in
       let arglists = map (snd o strip_comb) lefts in
       let parms0 = freesl(unions arglists) in
-      let parms = if parms0 <> [] then parms0 else [genvar aty] in
+      let parms = if parms0 <> [] then parms0
+                  else [mk_genvar(genvar_index (def::hyp th1),aty)] in
       let wfasm = find is_exists (hyp th1) in
       let ord,bod = dest_exists wfasm in
       let SIMP_ADMISS_TAC =
@@ -889,7 +891,8 @@ let instantiate_casewise_recursion,
       fun tac (asl,w) ->
         let ev,bod = dest_exists w in
         let ty = fst(dest_fun_ty(type_of ev)) in
-        (EXISTS_TAC(mk_abs(genvar ty,one_tm)) THEN tac) (asl,w) in
+        (EXISTS_TAC(mk_abs(mk_genvar(genvar_index [w],ty),one_tm)) THEN tac)
+        (asl,w) in
     let GUESS_MEASURE_THEN tac =
       (EXISTS_TAC `\n. n + 1` THEN tac) ORELSE
       (INDUCTIVE_MEASURE_THEN tac) ORELSE
@@ -994,7 +997,7 @@ let define =
     let fs = map (repeat rator o lhs o snd o strip_forall) cjs in
     let f = hd fs in (* Arbitrarily choose one of the left hands *)
     if not (is_const f)
-    then t (* t cannot be a benign redefinition. Just return the input. *)
+    then failwith "not a constant" (* t cannot be a benign redefinition. *)
     else
       (* Instantiate type variables of all other occurrences of the 'f'
          constant *)

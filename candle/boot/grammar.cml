@@ -371,12 +371,14 @@ structure CandleGrammar = struct
   open CandleGrammar;
   local
   fun rule_NEList u : rule =
-       seql [tokeq LbrackT,
-             try (seql [pnt NEIf,
-                        rpt (seql [tokeq SemiT, pnt NEIf] id) List.concat,
-                        try (tokeq SemiT)] id),
-             tokeq RbrackT]
-            (bindNT NEList);
+       let fun elems l r =
+             seql [tokeq l,
+                   try (seql [pnt NEIf,
+                              rpt (seql [tokeq SemiT, pnt NEIf] id) List.concat,
+                              try (tokeq SemiT)] id),
+                   tokeq r]
+                  (bindNT NEList)
+       in choicel [elems LbrackT RbrackT, elems LlbrackT RlbrackT] end;
   fun rule_NLiteral u : rule =
        choicel [
          tok isInt    (fn t => bindNT NLiteral (mktokLf t)),
@@ -676,10 +678,12 @@ structure CandleGrammar = struct
              try (seql [tokeq BarT, pnt NPatternMatches] id)]
             (bindNT NPatternMatches);
   fun rule_NLetRecBinding u : rule =
-       seql [pnt NValueName,
-             try (pnt NPatterns),
-             try (seql [tokeq ColonT, pnt NType] id),
-             tokeq EqualT, pnt NExpr]
+       pegf (choicel [seql [pnt NValueName,
+                            try (pnt NPatterns),
+                            try (seql [tokeq ColonT, pnt NType] id),
+                            tokeq EqualT, pnt NExpr] id,
+                      seql [tokeq LparT, pnt NValueName, tokeq ColonT, pnt NType,
+                            tokeq RparT, tokeq EqualT, pnt NExpr] id])
             (bindNT NLetRecBinding);
   fun rule_NLetRecBindings u : rule =
        seql [pnt NLetRecBinding, try (seql [tokeq AndT, pnt NLetRecBindings] id)]

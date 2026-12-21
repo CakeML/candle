@@ -55,7 +55,8 @@ let null = function
     [] -> true
   | _  -> false
 let tabulate (n,f) =
-  let rec go i = if i == n then [] else f i :: go (i+1)
+  if n < 0 then invalid_arg "Metis_prover.Mlist.tabulate" else 
+  let rec go i = if i = n then [] else f i :: go (i+1)
   in  go 0
 let find p l = try Some (List.find p l) with Not_found -> None;;
 let rec first f = function
@@ -10117,8 +10118,7 @@ let FOL_PREPARE_TAC ths =
   Meson.SPLIT_TAC (!split_limit) THEN
   RULE_ASSUM_TAC(CONV_RULE(PRENEX_CONV THENC WEAK_CNF_CONV)) THEN
 
-  RULE_ASSUM_TAC(repeat
-   (fun th -> SPEC(genvar(type_of(fst(dest_forall(concl th))))) th)) THEN
+  Meson.SPEC_ASSUMS_TAC THEN
   (* destroy all-quantifiers and replace quantified variables by fresh ones *)
 
   REPEAT (FIRST_X_ASSUM (Meson.CONJUNCTS_THEN' ASSUME_TAC)) THEN

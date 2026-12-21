@@ -5,13 +5,22 @@
 
 (* The Candle parser cannot read ~ (as in Int.~), so these bindings are
    prepended to the parsed declarations: the prelude in candle/ocaml.ml uses
-   negint and negfloat, and candle/nums.ml uses rat_minus. *)
+   negint and negfloat, and candle/nums.ml uses rat_minus. Match_failure,
+   Assert_failure and CandleExceptions are declared with them, as in
+   repl_glue.cml. *)
 val neg_decs =
   let
     fun neg name m =
       Ast.Dlet Ast.Nolocs (Ast.Pvar name) (Ast.Ident (Ast.Long m (Ast.Short "~")))
+    fun ty name = Ast.Atapp [] (Ast.Short name)
+    fun exn name = Ast.Dexn Ast.Nolocs name [Ast.Attup [ty "string", ty "int", ty "int"]]
+    fun value v name = Ast.Dlet Ast.Nolocs (Ast.Pvar v) (Ast.Con (Some (Ast.Short name))
+      [Ast.Con None [Ast.Lit (Ast.Strlit ""),Ast.Lit (Ast.Intlit 0),Ast.Lit (Ast.Intlit 0)]])
   in
-    [neg "negint" "Int", neg "negfloat" "Double", neg "rat_minus" "Rat"]
+    [neg "negint" "Int", neg "negfloat" "Double", neg "rat_minus" "Rat",
+     exn "Match_failure", exn "Assert_failure",
+     Ast.Dmod "CandleExceptions"
+       [value "match_failure" "Match_failure", value "assert_failure" "Assert_failure"]]
   end;
 
 (* The kernel's declarations among the top-level declarations ses of

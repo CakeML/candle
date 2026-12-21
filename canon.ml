@@ -531,7 +531,7 @@ let SELECT_ELIM_TAC =
       let th2 = DISCH_ALL (MP (ASSUME itm) th1) in
       let fvs = frees t in
       let fty = itlist (mk_fun_ty o type_of) fvs (type_of t) in
-      let fn = genvar fty
+      let fn = mk_genvar(genvar_index [lhand(concl th2)],fty)
       and atm = list_mk_abs(fvs,t) in
       let rawdef = mk_eq(fn,atm) in
       let def = GENL fvs (SYM(RIGHT_BETAS fvs (ASSUME rawdef))) in
@@ -587,7 +587,7 @@ let LAMBDA_ELIM_CONV =
     let vs = frees atm in
     let vs' = vs @ [v] in
     let aatm = list_mk_abs(vs,atm) in
-    let f = genvar(type_of aatm) in
+    let f = mk_genvar(genvar_index [tm],type_of aatm) in
     let eq = mk_eq(f,aatm) in
     let th1 = SYM(RIGHT_BETAS vs (ASSUME eq)) in
     let th2 = ELIM_LAMBDA(GEN_REWRITE_CONV I [th1]) tm in
@@ -696,7 +696,11 @@ let ASM_FOL_TAC =
     let th = rev_itlist (C (curry MK_COMB))
                         (map (FOL_CONV hddata) args) (REFL op) in
     let tm' = rand(concl th) in
-    let n = try length args - assoc op hddata with Failure _ -> 0 in
+    let m = length args in
+    (* With variable heads "=" has arity 2 and all other heads arity 0; an  *)
+    (* "=" with fewer than two arguments is then treated like the others.   *)
+    let n = try let k = assoc op hddata in if m < k then m else m - k
+            with Failure _ -> 0 in
     if n = 0 then th
     else TRANS th (APP_N_CONV n tm') in
   let GEN_FOL_CONV (cheads,vheads) =

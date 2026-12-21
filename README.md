@@ -2,7 +2,7 @@
 
 This repository contains the Candle theorem prover sources. The repository is a
 fork of John Harrison's HOL Light sources (based on the commit
-31fe213ce4f7ee7296366511335998ebeb956900), which are available in the repository
+18bf208633d206f69a63d7691630ed5ade0626fb), which are available in the repository
 here: [https://github.com/jrh13/hol-light](https://github.com/jrh13/hol-light).
 The original README of this repository can be found [here](README.hol-light).
 
