@@ -3,6 +3,7 @@
 (* over :cval, evaluated by Candle's verified compute primitive              *)
 (* (Kernel.compute, candle/compute.ml). Load with                            *)
 (* needs "candle/cval/cval.ml".                                              *)
+(* Words: needs "candle/cval/cval_word.ml" (loads Library/words.ml).         *)
 (*                                                                           *)
 (* A port of HOL4's cv translator (src/num/theories/cv_compute, BSD          *)
 (* licence).                                                                 *)

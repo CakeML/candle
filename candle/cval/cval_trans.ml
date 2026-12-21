@@ -91,7 +91,7 @@ let cval_preprocess_hook = ref (ALL_CONV : conv);;
 
 (* The evaluator of closed HOL terms inside a cv term (HOL4's EVAL in        *)
 (* eval_where_needed_conv): numeral arithmetic and dimindex of finite types, *)
-(* extended by the conversions in cval_eval_convs.                           *)
+(* extended by the conversions in cval_eval_convs (e.g. by cval_word.ml).    *)
 let cval_eval_convs = ref ([] : conv list);;
 
 let cval_closed_eval_conv tm =

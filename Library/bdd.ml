@@ -35,7 +35,7 @@ let mk_vtable n =
 let BDD_1 = max_int;;
 let BDD_0 = -BDD_1;;
 
-let btm_of_int =
+let btm_of_int : (int,(int*int*int)*thm) func ref -> int -> term =
   let true_tm = `T` in
   let rec btm_of_int uarray n =
      if n < 0 then mk_neg(btm_of_int uarray (-n)) else
@@ -62,7 +62,7 @@ let bdd_expand uarray b =
     (v,-l,-r)
   else fst(apply (!uarray) b);;
 
-let BDD_EXPAND =
+let BDD_EXPAND : (int,(int*int*int)*thm) func ref -> int -> thm =
   let pth1 = TAUT
     `~(if v then b1 else b2) <=> (if v then ~b1 else ~b2)`
   and pth2 = TAUT
@@ -249,7 +249,12 @@ let BDD_TRUE = (BDD_1,REFL `T`);;
 
 let BDD_FALSE = (BDD_0,TAUT `F <=> ~T`);;
 
-let BDD_VAR =
+let BDD_VAR :
+    (term array * int ref * (term,int) Hashtbl.t) *
+    ((int,(int*int*int)*thm) func ref * int ref * (int*int*int,int) func ref) *
+    ((int,int*(thm*int list*int list)) func ref * int ref *
+     (int*int,int) func ref) ->
+    term -> int*thm =
   let pth = TAUT `(x <=> (if v then T else ~T)) ==> v = x`
   and x_tm = `x:bool`
   and v_tm = `v:bool` in
@@ -261,7 +266,12 @@ let BDD_VAR =
     let th = snd(apply (!(tfst utable)) u) in
     (u,MP sth th);;
 
-let BDD_NEG =
+let BDD_NEG :
+    (term array * int ref * (term,int) Hashtbl.t) *
+    ((int,(int*int*int)*thm) func ref * int ref * (int*int*int,int) func ref) *
+    ((int,int*(thm*int list*int list)) func ref * int ref *
+     (int*int,int) func ref) ->
+    int*thm -> int*thm =
   let neg_tm = `~`
   and x_tm = `x:bool`
   and pth = TAUT `~ ~ x <=> x` in
@@ -273,7 +283,12 @@ let BDD_NEG =
     else
       (-i,AP_TERM neg_tm fth);;
 
-let BDD_AND =
+let BDD_AND :
+    (term array * int ref * (term,int) Hashtbl.t) *
+    ((int,(int*int*int)*thm) func ref * int ref * (int*int*int,int) func ref) *
+    ((int,int*(thm*int list*int list)) func ref * int ref *
+     (int*int,int) func ref) ->
+    (int*thm)*(int*thm) -> int*thm =
   let and_tm = `/\`
   and t1_tm = `t1:bool`
   and t2_tm = `t2:bool` in
