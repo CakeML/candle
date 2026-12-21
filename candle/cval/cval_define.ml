@@ -107,9 +107,10 @@ let TO_CVAL_PROJ = prove
 
 (* ------------------------------------------------------------------------- *)
 (* HOL4's cv_termination_tac: simplify the guards into shapes of the         *)
-(* arguments and substitute them, express the remaining Cexp_fst/Cexp_snd    *)
-(* of variables as projections, add that a projection is no larger than its  *)
-(* argument, and finish by arithmetic.                                      *)
+(* arguments and substitute them (reducing ground numeral arithmetic and     *)
+(* rewriting with the assumptions, as gvs does), express the remaining       *)
+(* Cexp_fst/Cexp_snd of variables as projections, add that a projection is   *)
+(* no larger than its argument, and finish by arithmetic.                    *)
 (* ------------------------------------------------------------------------- *)
 
 let CVAL_COND_SUC0 = prove
@@ -129,7 +130,9 @@ let CVAL_TERMINATION_TAC =
   let gvs =
     POP_ASSUM_LIST(MP_TAC o end_itlist CONJ o
                    (fun l -> if l = [] then [TRUTH] else l)) THEN
-    REWRITE_TAC ths THEN REPEAT STRIP_TAC THEN subst_tac in
+    REWRITE_TAC ths THEN CONV_TAC NUM_REDUCE_CONV THEN
+    REWRITE_TAC ths THEN REPEAT STRIP_TAC THEN subst_tac THEN
+    ASM_REWRITE_TAC[] THEN CONV_TAC NUM_REDUCE_CONV in
   let proj_facts (asl, w) =
     let tms = itlist (fun (_,th) -> union (find_terms is_cval_proj (concl th)))
                      asl (find_terms is_cval_proj w) in

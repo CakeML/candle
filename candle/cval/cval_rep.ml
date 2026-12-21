@@ -199,6 +199,39 @@ let pp_exn e =
 let cval_is_constructor_hook = ref (fun (tm:term) -> false);;
 let cval_is_case_hook = ref (fun (tm:term) -> false);;
 
+(* The entries of cval_rep_db that can match a term, in the database's order: *)
+(* a pattern whose head is a constant matches only terms with that head, so  *)
+(* the entries are indexed by it; those with another head go with every     *)
+(* term. Rebuilt when cval_rep_db is replaced.                               *)
+let cval_rep_index =
+  ref (([] : (string * term * thm) list),
+       (Hashtbl.create 1 : (string, int * term * thm) Hashtbl.t),
+       ([] : (int * term * thm) list));;
+
+let cval_rep_candidates tm =
+  let db, tbl, others =
+    let db, tbl, others = !cval_rep_index in
+    if db == !cval_rep_db then db, tbl, others else
+    let db = !cval_rep_db in
+    let tbl = Hashtbl.create 64 and others = ref [] in
+    let add (i, (_, p, th)) =
+      let h = fst(strip_comb p) in
+      if is_const h then Hashtbl.add tbl (fst(dest_const h)) (i, p, th)
+      else others := (i, p, th) :: !others in
+    do_list add (rev (zip (0--(length db - 1)) db));
+    cval_rep_index := (db, tbl, !others);
+    db, tbl, !others in
+  let h = fst(strip_comb tm) in
+  let same = if is_const h then Hashtbl.find_all tbl (fst(dest_const h))
+             else [] in
+  let rec merge xs ys =
+    match xs, ys with
+      [], l -> l
+    | l, [] -> l
+    | ((i,_,_) as x) :: xs', ((j,_,_) as y) :: ys' ->
+        if i < j then x :: merge xs' ys else y :: merge xs ys' in
+  map (fun (_, p, th) -> p, th) (merge same others);;
+
 let cval_match_memory hyps tm =
   let try_entry (pat,th) =
     let i = term_match [] pat tm in
@@ -206,8 +239,7 @@ let cval_match_memory hyps tm =
     let from_tm = cval_from_for (type_of tm) in
     let cur = cval_rep_from(concl(cval_undisch_all th1)) in
     INSTANTIATE (term_match [] cur from_tm) th1 in
-  try Some(tryfind try_entry
-            (hyps @ map (fun (_,p,th) -> p,th) !cval_rep_db))
+  try Some(tryfind try_entry (hyps @ cval_rep_candidates tm))
   with Failure _ -> None;;
 
 let cval_from_to_pat = `cval_from_to (f:A->cval) (t:cval->A)`;;
