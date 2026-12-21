@@ -268,6 +268,9 @@ let float_of_int x = Cake.Double.fromInt x
 let float x = float_of_int x
 let int_of_float x = Cake.Double.toInt x
 let floor x = Cake.Double.floor x
+(* ceil x = -(floor (-x)) holds exactly in IEEE arithmetic, with -0., the
+   infinities and nan. *)
+let ceil x = ~-. (floor (~-. x))
 
 (* General helpers. May be moved. *)
 module Candle = struct
@@ -423,6 +426,39 @@ end;;
 
 let frexp f = Float.frexp f;;
 
+(* As OCaml's ldexp: x *. 2^n, rounded once, except that n is not reduced to
+   32 bits as OCaml's call to C's ldexp does, as Candle's int does not wrap.
+   A finite nonzero x is m *. 2^e
+   with 0.5 <= |m| < 1 (frexp), so the result is m *. 2^k, k = e + n. For
+   -1074 <= k <= 1023, 2^k is a double (normal from -1022, subnormal below)
+   and one product rounds it. Above 1023 the product with 2^1023 is exact and
+   a second factor gives 2^k or overflows; below -1074 the result is less
+   than half the least subnormal and rounds to a zero of m's sign. A nan
+   comes back with its payload and the quiet bit (bit 51) set, as from C's
+   ldexp. *)
+let ldexp x n =
+  let w64 i = Cake.Word64.fromInt i in
+  let two_pow k =
+    Cake.Double.fromWord
+      (if k >= ~-1022 then Cake.Word64.(<<) (w64 (k + 1023)) (w64 52)
+       else Cake.Word64.(<<) (w64 1) (w64 (k + 1074))) in
+  let biased = Cake.Word64.toInt
+    (Cake.Word64.andb (Cake.Word64.(>>) (Cake.Double.toWord x) (w64 52))
+       (w64 2047)) in
+  if biased = 2047 then
+    if Cake.Double.(=) x x then x
+    else Cake.Double.fromWord
+      (Cake.Word64.orb (Cake.Double.toWord x)
+         (Cake.Word64.(<<) (w64 1) (w64 51)))
+  else if Cake.Double.(=) x (Cake.Double.fromInt 0) then x
+  else
+    let (m, e) = frexp x in
+    let k = e + n in
+    if k > 1023 then
+      m *. two_pow 1023 *. two_pow (if k > 2046 then 1023 else k - 1023)
+    else if k < ~-1074 then m *. Cake.Double.fromInt 0
+    else m *. two_pow k;;
+
 type float = Float.float;;
 
 module List = struct
@@ -500,6 +536,8 @@ module Char = struct
   let chr i = try Cake.Char.chr i
     with Chr -> raise (Invalid_argument "Char.chr")
 end;;
+
+let int_of_char c = Char.code c;;
 
 module String = struct
   let make n c =

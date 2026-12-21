@@ -92,12 +92,15 @@ module Pa :
 
     let type_of_forall = type_of o fst o dest_forall
 
-    let force_type ?(env=[]) s ty =
+    (* Upstream: let force_type ?(env=[]) s ty =
+       Candle has no labelled or optional arguments; callers pass env. *)
+    let force_type env s ty =
       let pty = pretype_of_type ty in
       term_of_preterm (retypecheck env (Typing(parse_preterm s,pty)))
 
     let BOOL_CONTEXT_TAC ttac s =
-      CONTEXT_TAC (fun env -> ttac (force_type ~env s bool_ty))
+      (* Upstream: CONTEXT_TAC (fun env -> ttac (force_type ~env s bool_ty)) *)
+      CONTEXT_TAC (fun env -> ttac (force_type env s bool_ty))
 
     let SUBGOAL_THEN s ttac = BOOL_CONTEXT_TAC (C SUBGOAL_THEN ttac) s
     let SUBGOAL_TAC l s tacs = BOOL_CONTEXT_TAC (C (SUBGOAL_TAC l) tacs) s
@@ -108,14 +111,17 @@ module Pa :
 
     let EXISTS_TAC s (_,c as g) =
       CONTEXT_TAC (fun env ->
-        EXISTS_TAC (force_type ~env s (type_of (fst (dest_exists c))))) g
+        (* Upstream: EXISTS_TAC (force_type ~env s (type_of (fst (dest_exists c))))) g *)
+        EXISTS_TAC (force_type env s (type_of (fst (dest_exists c))))) g
 
     let SPEC_TAC (u,x) =
-      PARSE_IN_CONTEXT (fun u' -> SPEC_TAC (u',force_type x (type_of u'))) u
+      (* Upstream: PARSE_IN_CONTEXT (fun u' -> SPEC_TAC (u',force_type x (type_of u'))) u *)
+      PARSE_IN_CONTEXT (fun u' -> SPEC_TAC (u',force_type [] x (type_of u'))) u
 
     let SPEC s th =
       CONTEXT_RULE (fun env ->
-        SPEC (force_type ~env s (type_of_forall (concl th)))) th
+        (* Upstream: SPEC (force_type ~env s (type_of_forall (concl th)))) th *)
+        SPEC (force_type env s (type_of_forall (concl th)))) th
 
     let SPECL tms th =
       try rev_itlist SPEC tms th with Failure _ -> failwith "SPECL"
@@ -126,7 +132,9 @@ module Pa :
 
     let GENL = itlist GEN
 
-    let X_GEN_TAC s (_,c as g) = X_GEN_TAC (force_type s (type_of_forall c)) g
+    (* Upstream: let X_GEN_TAC s (_,c as g) = X_GEN_TAC (force_type s (type_of_forall c)) g *)
+    let X_GEN_TAC s (_,c as g) =
+      X_GEN_TAC (force_type [] s (type_of_forall c)) g
 
     let call_with_interface p f s =
       let i = !the_interface in

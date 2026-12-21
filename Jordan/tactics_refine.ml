@@ -68,6 +68,7 @@ let mem_thm tm = Hashtbl.mem !saved_thm tm;;
 let remove_thm tm = Hashtbl.remove !saved_thm tm;;
 let find_thm tm = Hashtbl.find !saved_thm tm;;
 
+(* Upstream:
 let dump_thm file_name =
     let ch = open_out_bin file_name in
     (output_value ch !saved_thm;
@@ -77,6 +78,8 @@ let load_thm file_name =
   let ch = open_in_bin file_name in
   (saved_thm := input_value ch;
    close_in ch);;
+   Candle has no output_value/input_value: reading a theorem back from a
+   file would make a thm without the kernel. *)
 
 (* ------------------------------------------------------------------ *)
 (* PROOFS STORED.  *)
@@ -86,9 +89,11 @@ let old_prove = prove;;
 let old_prove_by_refinement = prove_by_refinement;;
 let fast_load  = ref true;;
 
+(* Upstream:
 let set_fast_load file_name =
   (fast_load := true;
   load_thm file_name);;
+   Needs load_thm, above. *)
 
 let set_slow_load () =
   (fast_load := false;);;
@@ -102,5 +107,6 @@ let prove_by_refinement (x, tacl) =
 			with failure -> old_prove_by_refinement(x,tacl))
   else (let t = old_prove_by_refinement(x,tacl) in (save_thm t; t));;
 
-if (false) then (set_fast_load "thm.dump") else (fast_load:=false);;
+(* Upstream: if (false) then (set_fast_load "thm.dump") else (fast_load:=false);; *)
+fast_load:=false;;
 

@@ -267,7 +267,7 @@ let MPOLY_BASE_CONV =
       TRANS th1 th2 in
   MPOLY_BASE_CONV;;
 
-let MPOLY_NORM_CONV =
+let MPOLY_NORM_CONV : term list -> conv =
   let pth_0 = prove
    (`poly [Cx(&0)] x = poly [] x`,
     REWRITE_TAC[poly; COMPLEX_ADD_RID; COMPLEX_MUL_RZERO])
@@ -288,7 +288,7 @@ let MPOLY_NORM_CONV =
      TRY_CONV NORM1_CONV)) tm in
   fun avs -> TRY_CONV(if avs = [] then NORM0_CONV else NORM1_CONV);;
 
-let MPOLY_ADD_CONV,MPOLY_TADD_CONV =
+let (MPOLY_ADD_CONV: term list -> conv),(MPOLY_TADD_CONV: term list -> conv) =
   let add_conv0 = GEN_REWRITE_CONV I (butlast (CONJUNCTS POLY_ADD_CLAUSES))
   and add_conv1 = GEN_REWRITE_CONV I [last (CONJUNCTS POLY_ADD_CLAUSES)]
   and add_conv = REWR_CONV(GSYM POLY_ADD) in

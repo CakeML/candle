@@ -76,7 +76,8 @@ let get_mp =
         else failwith "bad signs in thm";;
 
 
-let tvars,tdiff,tmat,tex = ref [],ref TRUTH,ref TRUTH,ref [];;
+let tvars,tdiff,tmat,tex =
+  ref ([]: term list),ref TRUTH,ref TRUTH,ref ([]: (term * thm) list);;
 (*
   let vars,diff_thm,mat_thm,ex_thms = !tvars,!tdiff,!tmat,!tex
 INFERISIGN vars diff_thm mat_thm ex_thms

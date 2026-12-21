@@ -344,6 +344,9 @@ module Format = struct
   let pp_print_cut fmt () = pp_print_break fmt 0 0;;
   let pp_print_char fmt c = pp_print_string fmt (String.make 1 c);;
   let pp_print_int fmt n = pp_print_string fmt (string_of_int n);;
+  (* string_of_float's text, as in OCaml; Candle's string_of_float prints
+     differently from OCaml's (0.1 is 0.10000000000000000555). *)
+  let pp_print_float fmt x = pp_print_string fmt (string_of_float x);;
 
   let pp_open_box (Formatter (st, _, _)) i = Pretty_imp.open_block st i;;
   let pp_open_hbox (Formatter (st, _, _)) () = Pretty_imp.open_hblock st;;
@@ -371,6 +374,8 @@ module Format = struct
 
   (* Functions that print to std_formatter. *)
   let print_string s = pp_print_string std_formatter s;;
+  let print_float x = pp_print_float std_formatter x;;
+  let print_as l s = pp_print_as std_formatter l s;;
   let print_break l i = pp_print_break std_formatter l i;;
   let print_space () = pp_print_space std_formatter ();;
   let print_newline () = pp_print_newline std_formatter ();;

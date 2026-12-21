@@ -293,7 +293,8 @@ let INFERPTS vars sgns mat_thm div_thms =
     itlist (fun i matthm -> INFERPT vars sgns matthm div_thms i) ods mat_thm;;
 
 
-let itvars,itsgns,itmat,itdivs = ref [],ref [],ref TRUTH,ref [];;
+let itvars,itsgns,itmat,itdivs =
+  ref ([]: term list),ref ([]: thm list),ref TRUTH,ref ([]: thm list);;
 (*
 let vars,sgns,mat_thm,div_thms = !itvars,!itsgns,!itmat,!itdivs
 *)
