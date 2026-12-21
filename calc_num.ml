@@ -1127,7 +1127,7 @@ let NUM_SUC_CONV,NUM_ADD_CONV,NUM_MULT_CONV,NUM_EXP_CONV,
     fun tm ->
       match tm with
         Comb(Comb(Const("*",_),mtm),ntm) ->
-            if Term.compare mtm ntm = 0 then
+            if compare mtm ntm = 0 then
               let th1 = NUM_SQUARE_RULE mtm in
               let ptm = rand(concl th1) in
               EQ_MP (INST [mtm,m_tm;ptm,p_tm] pth_refl) th1
@@ -1169,7 +1169,7 @@ let NUM_SUC_CONV,NUM_ADD_CONV,NUM_MULT_CONV,NUM_EXP_CONV,
       match tm with
         Comb(Comb(Const("*",_),Comb(Const("NUMERAL",_),mtm)),
           Comb(Const("NUMERAL",_),ntm)) ->
-            if Term.compare mtm ntm = 0 then
+            if compare mtm ntm = 0 then
               let th1 = NUM_SQUARE_RULE mtm in
               let ptm = rand(concl th1) in
               EQ_MP (INST [mtm,m_tm;ptm,p_tm] pth_refl) th1
@@ -1478,7 +1478,7 @@ let NUM_RED_CONV =
 let NUM_REDUCE_CONV = DEPTH_CONV NUM_RED_CONV;;
 
 let num_compute_add_convs =
-  let convlist = map (fun (pat,the_conv) ->
+  let convlist = map (fun pat,the_conv ->
     let c,args = strip_comb pat in (c,length args,the_conv))
     num_red_conv_list in
   fun (compset:Compute.compset) ->

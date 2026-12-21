@@ -8,7 +8,7 @@ structure CandlePatterns = struct
     | Pp_con ((string,string) Ast.id option) (ppat list)
     | Pp_record ((string,string) Ast.id) (string list)
     | Pp_prod (ppat list) | Pp_or ppat ppat | Pp_tannot ppat Ast.ast_t
-    | Pp_alias ppat (string list) | Pp_as ppat string;
+    | Pp_alias ppat (string list) | Pp_as ppat string | Pp_ref ppat;
   fun ppat_to_pat pp = case pp of
       Pp_any => Inr [Ast.Pany]
     | Pp_var v => Inr [Ast.Pvar v]
@@ -22,6 +22,7 @@ structure CandlePatterns = struct
     | Pp_alias p ns => fmap (List.map (fn q =>
         List.foldl (fn n => fn r => Ast.Pas r n) q ns)) (ppat_to_pat p)
     | Pp_as p n => fmap (List.map (fn q => Ast.Pas q n)) (ppat_to_pat p)
+    | Pp_ref p => fmap (List.map (fn q => Ast.Pref q)) (ppat_to_pat p)
     | Pp_or p q => bind (ppat_to_pat p) (fn ps =>
         fmap (fn qs => ps @ qs) (ppat_to_pat q))
   and ppat_to_pats ps = case ps of [] => Inr [] | p::rest =>
@@ -33,7 +34,7 @@ structure CandlePatterns = struct
                    | _ => Pp_con (Some id) [p])
         else Pp_con (Some id) [p]
     | Ast.Short nm =>
-        if member nm ["Abs","Var","Const","Comb","Tyapp","Sequent","Append"] then
+        if List.member nm ["Abs","Var","Const","Comb","Tyapp","Sequent","Append"] then
           (case p of Pp_any => Pp_con (Some id) [Pp_any,Pp_any]
            | Pp_con None ps => Pp_con (Some id) ps
            | _ => Pp_con (Some id) [p])
@@ -91,6 +92,31 @@ structure CandlePatterns = struct
         bind (ptree_FieldName fname) (fn name => fmap (fn ns => name::ns) (ptree_FieldsList rest)))
       | _ => Inl (l,"Impossible: nPRecFields");
   fun constr_id l cn = bind (ptree_Constr cn) (path_to_ns l);
+  (* Splits the optional module path M.N. off the front of a field reference. *)
+  fun field_path args = case args of
+      p::d::rest => if nterm_of p = Inr (Inl NModulePath) then
+          bind (expect_tok d DotT) (fn _ => fmap (fn path => (path,rest)) (ptree_ModulePath p))
+        else Inr ([],args)
+    | _ => Inr ([],args);
+  (* The pattern {f1 = p1; ...} of a record type (see record_fields): the
+     type's constructor applied to its fields in name order, _ for a field
+     not named, and a ref pattern for a mutable field. {contents = p}, when
+     no record type declares contents, is the ref pattern of OCaml's 'a ref
+     (a record with the one mutable field contents). *)
+  fun build_record_ppat l fps = case fps of [] => Inl (l,"Empty record pattern")
+    | (path,f,p)::rest => case lookup_record (path,f) (List.map (fn (q,g,_) => (q,g)) rest) of
+        Inl msg => Inl (l,msg)
+      | Inr None => if f = "contents" andalso List.null rest then Inr (Pp_ref p)
+          else Inl (l,"Unbound record field " ^ f)
+      | Inr (Some ((cn,fields,muts),qual)) =>
+          if not (List.all (fn (_,g,_) => List.member g fields) fps) then
+            Inl (l,"The record fields in this pattern belong to different types")
+          else bind (path_to_ns l (qual @ [cn])) (fn id =>
+            let val ps = List.map (fn g =>
+                  case List.find (fn (_,h,_) => h = g) fps of
+                    Some (_,_,q) => if List.member g muts then Pp_ref q else q
+                  | None => Pp_any) fields
+            in Inr (Pp_con (Some id) (case ps of _::_::_ => [Pp_con None ps] | _ => ps)) end);
   fun ptree_PPattern pt = case pt of Lf (_,l) => Inl (l,"Expected a pattern non-terminal")
     | Nd (n,l) args =>
       if n = Inl NPAny then
@@ -107,7 +133,8 @@ structure CandlePatterns = struct
            bind (expect_tok rp RparT) (fn _ => ptree_PPattern p))
          | [lp,p,colon,ty,rp] => bind (expect_tok lp LparT) (fn _ =>
            bind (expect_tok rp RparT) (fn _ => bind (expect_tok colon ColonT) (fn _ =>
-           bind (ptree_PPattern p) (fn pp => fmap (fn t => Pp_tannot pp t) (ptree_Type ty)))))
+           bind (ptree_PPattern p) (fn pp => fmap (fn t =>
+             if dropped_annot l t then pp else Pp_tannot pp t) (ptree_Type ty)))))
          | _ => Inl (l,"Impossible: nPPar"))
       else if n = Inl NPatLiteral then
         (case args of [arg] => choice (fmap (fn lit => Pp_lit lit) (ptree_Literal arg))
@@ -120,7 +147,7 @@ structure CandlePatterns = struct
         (case args of [arg] => bind (nterm_of arg) (fn nt =>
            if nt = Inl NValueName then fmap (fn v => Pp_var v) (ptree_ValueName arg)
            else if nt = Inl NConstr then fmap (fn id => Pp_con (Some id) []) (constr_id l arg)
-           else if member nt [Inl NPatLiteral,Inl NPAny,Inl NPList,Inl NPPar] then ptree_PPattern arg
+           else if List.member nt [Inl NPatLiteral,Inl NPAny,Inl NPList,Inl NPPar,Inl NPPlainRec] then ptree_PPattern arg
            else Inl (l,"Impossible: nPBase"))
          | _ => Inl (l,"Impossible: nPBase"))
       else if n = Inl NPCons then
@@ -142,7 +169,18 @@ structure CandlePatterns = struct
            in bind (grabPairs start rest) resolve_precs end))
       else if n = Inl NPattern then
         (case args of [p] => ptree_PPattern p | _ => Inl (l,"Impossible: nPattern"))
+      else if n = Inl NPPlainRec then
+        bind (mapM ptree_FieldPat
+                (List.filter (fn a => nterm_of a = Inr (Inl NPFieldPat)) args))
+          (build_record_ppat l)
       else Inl (l,"Expected a pattern non-terminal")
+  and ptree_FieldPat pt = case pt of Lf (_,l) => Inl (l,"Expected a field pattern non-terminal")
+    | Nd (n,l) args => if n <> Inl NPFieldPat then Inl (l,"Expected a field pattern non-terminal")
+      else bind (field_path args) (fn (path,rest) => case rest of
+          [f] => fmap (fn nm => (path,nm,Pp_var nm)) (ptree_FieldName f)
+        | [f,eq,p] => bind (expect_tok eq EqualT) (fn _ => bind (ptree_FieldName f) (fn nm =>
+            fmap (fn pp => (path,nm,pp)) (ptree_PPattern p)))
+        | _ => Inl (l,"Impossible: nPFieldPat"))
   and ptree_PPatternList pts = case pts of [] => Inl (unknown_loc,"Pattern lists cannot be empty")
     | [t] => bind (expect_tok t RbrackT) (fn _ => Inr [])
     | p::ps => choice (bind (expect_tok p SemiT) (fn _ => ptree_PPatternList ps))

@@ -11,20 +11,20 @@ structure CandleNames = struct
         else case args of [arg] => fmap rename (ident arg)
            | _ => Inl (l,impossible);
   fun ptree_Ident pt = name NIdent "Expected ident non-terminal"
-    "Impossible: nIdent" (fn x => x) pt;
+    "Impossible: nIdent" id pt;
   fun ptree_ConstrName pt = name NConstrName "Expected constr-name non-terminal"
     "Impossible: nConstrName" compatCons pt;
   fun ptree_TypeConstrName pt = name NTypeConstrName "Expected typeconstr-name non-terminal"
-    "Impossible: nTypeConstrName" (fn x => x) pt;
+    "Impossible: nTypeConstrName" id pt;
   fun ptree_FieldName pt = name NFieldName "Expected fieldname non-terminal"
-    "Impossible: nFieldName" (fn x => x) pt;
+    "Impossible: nFieldName" id pt;
   fun ptree_ModuleName pt = name NModuleName "Expected modulename non-terminal"
     "Impossible: nModuleName" compatModName pt;
   fun ptree_ModTypeName pt = name NModTypeName "Expected modtypename non-terminal"
-    "Impossible: nModTypeName" (fn x => x) pt;
+    "Impossible: nModTypeName" id pt;
   fun op_name l msg allow_symbol table tk =
-    case List.find (fn (t,_) => t = tk) table of
-      Some (_,s) => Inr s
+    case Alist.lookup table tk of
+      Some s => Inr s
     | None => (case tk of SymbolT s => if allow_symbol then Inr s else Inl (l,msg)
                          | _ => Inl (l,msg));
   fun ptree_Op pt = case pt of Lf (_,l) => Inl (l,"Expected operator non-terminal")
@@ -41,10 +41,12 @@ structure CandleNames = struct
           [(AndalsoT,"&&"),(AmpT,"&")] tk
         else if n = Inl NOrOp then op_name l "Impossible: nOrOp" True
           [(OrelseT,"||"),(OrT,"|")] tk
+        (* The value names pa_j gives HOL Light's infixes (its
+           translate_operator), so (THEN) and then_ are one value. *)
         else if n = Inl NHolInfixOp then op_name l "Impossible: nHolInfixOp" False
-          [(FuncompT,"o"),(F_FT,"F_F"),(THEN_T,"THEN"),(THENC_T,"THENC"),
-           (THENL_T,"THENL"),(THEN_TCL_T,"THEN_TCL"),(ORELSE_T,"ORELSE"),
-           (ORELSEC_T,"ORELSEC"),(ORELSE_TCL_T,"ORELSE_TCL")] tk
+          [(FuncompT,"o"),(F_FT,"f_f_"),(THEN_T,"then_"),(THENC_T,"thenc_"),
+           (THENL_T,"thenl_"),(THEN_TCL_T,"then_tcl_"),(ORELSE_T,"orelse_"),
+           (ORELSEC_T,"orelsec_"),(ORELSE_TCL_T,"orelse_tcl_")] tk
         else if n = Inl NCatOp then op_name l "Impossible: nCatOp" True [] tk
         else if n = Inl NPrefixOp then op_name l "Impossible: nPrefixOp" True [] tk
         else if n = Inl NAssignOp then op_name l "Impossible: nAssignOp" False

@@ -12,7 +12,11 @@ structure CandleTypeDeclarations = struct
       Lf (_,l) => Inl (l,"Expected a field declaration non-terminal")
     | Nd (n,l) args => if n <> Inl NFieldDec then Inl (l,"Expected a field declaration non-terminal")
       else case args of [field,colon,ty] => bind (expect_tok colon ColonT) (fn _ =>
-        bind (ptree_FieldName field) (fn f => fmap (fn t => (f,t)) (ptree_Type ty)))
+        bind (ptree_FieldName field) (fn f => fmap (fn t => (f,(t,False))) (ptree_Type ty)))
+      | [mut,field,colon,ty] => bind (expect_tok mut MutableT) (fn _ =>
+        bind (expect_tok colon ColonT) (fn _ =>
+        bind (ptree_FieldName field) (fn f =>
+          fmap (fn t => (f,(Ast.Atapp [t] (Ast.Short "ref"),True))) (ptree_Type ty))))
       | _ => Inl (l,"Impossible: nFieldDec");
   fun ptree_FieldDecs pt = case pt of
       Lf (_,l) => Inl (l,"Expected a field decls non-terminal")
@@ -40,7 +44,10 @@ structure CandleTypeDeclarations = struct
       else case args of [name] => fmap (fn nm => Inl (nm,[])) (ptree_ConstrName name)
       | [name,oft,cargs] => bind (expect_tok oft OfT) (fn _ =>
           bind (ptree_ConstrName name) (fn nm => bind (nterm_of cargs) (fn nt =>
-            if nt = Inl NRecord then fmap (fn ts => Inr (nm,ts)) (ptree_Record cargs)
+            if nt = Inl NRecord then bind (ptree_Record cargs) (fn fs =>
+              if List.exists (fn (_,(_,m)) => m) fs
+              then Inl (l,"Mutable fields are not supported in constructor records")
+              else (add_inline_record nm; Inr (Inr (nm,List.map (fn (f,(t,_)) => (f,t)) fs))))
             else if nt = Inl NConstrArgs then fmap (fn ts => Inl (nm,ts)) (ptree_ConstrArgs cargs)
             else Inl (l,"Impossible: nConstrDecl"))))
       | _ => Inl (l,"Impossible: nConstrDecl");
@@ -79,12 +86,27 @@ structure CandleTypeDeclarations = struct
            bind (ptree_ConstrDecl cd) (fn ts => fmap (fn trs => ts::trs) (ptree_TypeRepr rest)))
          | _ => Inl (l,"Impossible: nTypeReprs"))
       else Inl (l,"Expected a type-repr non-terminal");
-  fun ptree_TypeInfo pt = case pt of Lf (_,l) => Inl (l,"Expected a type-info non-terminal")
+  (* The definition of the type nm. A record type is registered with
+     add_record. A private type is accepted as an ordinary one: what
+     private forbids is not checked. *)
+  fun ptree_TypeInfo nm pt = case pt of Lf (_,l) => Inl (l,"Expected a type-info non-terminal")
     | Nd (n,l) args => if n <> Inl NTypeInfo then Inl (l,"Expected a type-info non-terminal")
-      else case args of [eq,arg] => bind (expect_tok eq EqualT) (fn _ =>
+      else case (case args of [eq,priv,arg] =>
+                   bind (expect_tok priv PrivateT) (fn _ =>
+                     (CandleSupport.warn l ("type " ^ nm ^ " is not private: what private forbids is not checked");
+                      Inr [eq,arg]))
+                 | _ => Inr args) of Inl e => Inl e | Inr args =>
+      case args of [eq,arg] => bind (expect_tok eq EqualT) (fn _ =>
         bind (nterm_of arg) (fn nt =>
           if nt = Inl NType then fmap (fn t => Inl t) (ptree_Type arg)
           else if nt = Inl NTypeRepr then fmap (fn ts => Inr ts) (ptree_TypeRepr arg)
+          else if nt = Inl NRecord then fmap (fn fs =>
+            let val cn = record_constructor nm
+                val sorted = List.sort (fn (a,_) => fn (b,_) => String.< a b) fs
+            in add_record cn (List.map fst sorted)
+                 (List.map fst (List.filter (fn (_,(_,m)) => m) sorted));
+               Inr [Inr (cn,List.map (fn (f,(t,_)) => (f,t)) fs)]
+            end) (ptree_Record arg)
           else Inl (l,"Impossible: nTypeInfo")))
       | _ => Inl (l,"Impossible: nTypeInfo");
   fun ptree_TypeName pt = case pt of Lf (_,l) => Inl (l,"Expected type variable non-terminal")
@@ -105,9 +127,9 @@ structure CandleTypeDeclarations = struct
       Lf (_,l) => Inl (l,"Expected a typedef non-terminal")
     | Nd (n,l) args => if n <> Inl NTypeDef then Inl (l,"Expected a typedef non-terminal")
       else case args of [params,id,info] => bind (ptree_TypeParams params) (fn tys =>
-        bind (ptree_TypeConstrName id) (fn nm => fmap (fn trs => (l,tys,nm,trs)) (ptree_TypeInfo info)))
+        bind (ptree_TypeConstrName id) (fn nm => fmap (fn trs => (l,tys,nm,trs)) (ptree_TypeInfo nm info)))
       | [id,info] => choice (bind (ptree_TypeConstrName id) (fn nm =>
-          fmap (fn trs => (l,[],nm,trs)) (ptree_TypeInfo info)))
+          fmap (fn trs => (l,[],nm,trs)) (ptree_TypeInfo nm info)))
         (fn _ => bind (ptree_TypeParams id) (fn tys =>
           fmap (fn nm => (l,tys,nm,Inr [])) (ptree_TypeConstrName info)))
       | [id] => fmap (fn nm => (l,[],nm,Inr [])) (ptree_TypeConstrName id)
@@ -126,6 +148,44 @@ structure CandleTypeDeclarations = struct
           Inl ty => loop rest ((l,vs,n,ty)::abbrevs) datas
         | Inr cs => loop rest abbrevs ((l,vs,n,cs)::datas))
     in loop tdefs [] [] end;
+  (* OCaml lets one type definition mix datatypes and abbreviations; CakeML
+     does not. expand_abbrevs l abbrevs ty replaces each use of one of the
+     abbreviations in ty by its body, so that the datatypes can be declared
+     first and the abbreviations after them. A cyclic abbreviation is an
+     error, as in OCaml. *)
+  fun subst_tyvars env ty = case ty of
+      Ast.Atvar v => Option.getOpt (Alist.lookup env v) ty
+    | Ast.Atfun a b => Ast.Atfun (subst_tyvars env a) (subst_tyvars env b)
+    | Ast.Attup ts => Ast.Attup (List.map (subst_tyvars env) ts)
+    | Ast.Atapp ts id => Ast.Atapp (List.map (subst_tyvars env) ts) id;
+  fun expand_abbrevs l abbrevs seen ty =
+    let fun expand_list ts = mapM (expand_abbrevs l abbrevs seen) ts
+    in case ty of
+      Ast.Atvar _ => Inr ty
+    | Ast.Atfun a b => bind (expand_abbrevs l abbrevs seen a) (fn a' =>
+        fmap (fn b' => Ast.Atfun a' b') (expand_abbrevs l abbrevs seen b))
+    | Ast.Attup ts => fmap (fn ts' => Ast.Attup ts') (expand_list ts)
+    | Ast.Atapp ts id => bind (expand_list ts) (fn ts' => case id of
+          Ast.Short nm => (case List.find (fn (_,_,n,_) => n = nm) abbrevs of
+              None => Inr (Ast.Atapp ts' id)
+            | Some (_,tvs,_,body) =>
+                if List.member nm seen then Inl (l,"The type abbreviation " ^ nm ^ " is cyclic")
+                else if List.length tvs <> List.length ts' then
+                  Inl (l,"The type constructor " ^ nm ^ " expects " ^
+                    Int.toString (List.length tvs) ^ " argument(s)")
+                else expand_abbrevs l abbrevs (nm::seen) (subst_tyvars (List.zip (tvs,ts')) body))
+        | _ => Inr (Ast.Atapp ts' id)) end;
+  (* The datatypes and abbreviations with every use of an abbreviation of the
+     group expanded. *)
+  fun expand_group l abbrevs datas =
+    let val exp = expand_abbrevs l abbrevs []
+        fun exp_ctor c = case c of
+            Inl (cn,tys) => fmap (fn tys' => Inl (cn,tys')) (mapM exp tys)
+          | Inr (cn,fields) => fmap (fn fs => Inr (cn,fs))
+              (mapM (fn (f,ty) => fmap (fn ty' => (f,ty')) (exp ty)) fields)
+    in bind (mapM (fn (loc,vs,n,cs) => fmap (fn cs' => (loc,vs,n,cs')) (mapM exp_ctor cs)) datas)
+         (fn datas' => fmap (fn abbrevs' => (abbrevs',datas'))
+           (mapM (fn (loc,vs,n,ty) => fmap (fn ty' => (loc,vs,n,ty')) (exp ty)) abbrevs)) end;
   fun sort_records (l,vs,n,cs) = (l,vs,n,List.map (fn c => case c of
       Inl plain => Inl plain
     | Inr (cn,fields) => Inr (cn,List.sort (fn (a,_) => fn (b,_) => String.< a b) fields)) cs);
@@ -133,10 +193,10 @@ structure CandleTypeDeclarations = struct
     | Inl _::rest => map_outr f rest
     | Inr x::rest => f x::map_outr f rest;
   fun extract_record_defns (l,vs,n,cs) =
-    map_outr (fn (cn,fields) => (l,cn,List.map (fn (f,_) => f) fields)) cs;
+    map_outr (fn (cn,fields) => (l,cn,List.map fst fields)) cs;
   fun strip_record_fields (l,vs,n,cs) = (l,vs,n,List.map (fn c => case c of
       Inl (cn,tys) => (cn,ctor_tup tys)
-    | Inr (cn,fields) => (cn,ctor_tup (List.map (fn (_,ty) => ty) fields))) cs);
+    | Inr (cn,fields) => (cn,ctor_tup (List.map snd fields))) cs);
   fun ptree_Semis pt = case pt of Lf (_,l) => Inl (l,"Expected a semicolons-list non-terminal")
     | Nd (n,l) args => if n <> Inl NSemis then Inl (l,"Expected a semicolons-list non-terminal")
       else case args of [s] => expect_tok s SemisT

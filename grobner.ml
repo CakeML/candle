@@ -21,6 +21,11 @@ type history =
  | Mmul of (num * (int list)) * history
  | Add of history * history;;
 
+let rec assoceq a l =
+  match l with
+   [] -> failwith "assoceq"
+  | (x,y)::t -> if x==a then y else assoceq a t;;
+
 (* ------------------------------------------------------------------------- *)
 (* Overall function; everything else is local.                               *)
 (* ------------------------------------------------------------------------- *)
@@ -179,9 +184,8 @@ let RING_AND_IDEAL_CONV =
       p,[] -> false
     | [],q -> true
     | (c1,m1)::o1,(c2,m2)::o2 ->
-       let m1_lt_m2 = List.compare Int.compare m1 m2 < 0in
           c1 </ c2 ||
-          c1 =/ c2 && (m1_lt_m2 || m1 = m2 && poly_lt o1 o2) in
+          c1 =/ c2 && (m1 < m2 || m1 = m2 && poly_lt o1 o2) in
 
   let align ((p,hp),(q,hq)) =
     if poly_lt p q then ((p,hp),(q,hq)) else ((q,hq),(p,hp)) in
@@ -283,7 +287,7 @@ let RING_AND_IDEAL_CONV =
     | Add(lin1,lin2) ->
           let lis1 = resolve_proof vars lin1
           and lis2 = resolve_proof vars lin2 in
-          let dom = setify (<) (union (map fst lis1) (map fst lis2)) in
+          let dom = setify(union (map fst lis1) (map fst lis2)) in
           map (fun n -> let a = try assoc n lis1 with Failure _ -> []
                         and b = try assoc n lis2 with Failure _ -> [] in
                         n,grob_add a b) dom in
@@ -446,7 +450,7 @@ let RING_AND_IDEAL_CONV =
       let rawvars =
         itlist (fun eq a -> grobvars (lhand eq) (grobvars (rand eq) a))
                cjs [] in
-      let vars = sort Term.(<) (setify Term.(<) rawvars) in
+      let vars = sort (fun x y -> x < y) (setify rawvars) in
       vars,map (grobify_equation vars) cjs in
     let holify_polynomial =
       let holify_varpow (v,n) =
@@ -487,11 +491,6 @@ let RING_AND_IDEAL_CONV =
           Format.print_newline();
           let execache = ref [] in
           let memoize prf x = (execache := (prf,x)::(!execache)); x in
-          (* Copied due to current lack of let polymorphism *)
-          let rec assoceq a l =
-            match l with
-              [] -> failwith "assoceq"
-            | (x,y)::t -> if x == a then y else assoceq a t in
           let rec run_proof vars prf =
             try assoceq prf (!execache) with Failure _ ->
             (match prf with
@@ -509,11 +508,6 @@ let RING_AND_IDEAL_CONV =
           let km = map (fun x -> 0) vars in
           let execache = ref [] in
           let memoize prf x = (execache := (prf,x)::(!execache)); x in
-          (* Copied due to current lack of let polymorphism *)
-          let rec assoceq a l =
-            match l with
-              [] -> failwith "assoceq"
-            | (x,y)::t -> if x == a then y else assoceq a t in
           let rec run_scaled_proof vars prf =
             try assoceq prf (!execache) with Failure _ ->
             (match prf with
@@ -608,7 +602,7 @@ let RING_AND_IDEAL_CONV =
     SPECL avs (MATCH_MP (FINAL_RULE (DISCH finbod th3)) th1)
   and ideal tms tm =
     let rawvars = itlist grobvars (tm::tms) [] in
-    let vars = sort Term.(<) (setify Term.(<) rawvars) in
+    let vars = sort (fun x y -> x < y) (setify rawvars) in
     let pols = map (grobify_term vars) tms and pol = grobify_term vars tm in
     let cert = grobner_ideal vars pols pol in
     map (fun n -> let p = assocd n cert [] in holify_polynomial vars p)

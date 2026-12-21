@@ -2,7 +2,7 @@
 (* Euler's partition theorem and other elementary partition theorems.        *)
 (* ========================================================================= *)
 
-needs "Library/binary.ml";;
+loadt "Library/binary.ml";;
 
 (* ------------------------------------------------------------------------- *)
 (* Some lemmas.                                                              *)

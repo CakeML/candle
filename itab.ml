@@ -42,9 +42,9 @@ let UNIFY_REFL_TAC: tactic =
            variables. *)
         let rargs_vars = map
           (fun v -> if is_var v then v else
-            let _ = print_string
-              ("UNIFY_REFL_TAC: warning: this isn't var: " ^
-               string_of_term v ^ "\n") in genvar (type_of v)) rargs in
+            let _ = Printf.printf
+              "UNIFY_REFL_TAC: warning: this isn't var: %s\n"
+              (string_of_term v) in genvar (type_of v)) rargs in
         let f = list_mk_abs (rargs_vars,w_lhs) in
         let the_goal = mk_eq (w_lhs, list_mk_comb (f,rargs)) in
         let th = prove(the_goal,
@@ -75,7 +75,6 @@ let ITAUT_TAC =
     (CONJUNCTS_THEN' MP_TAC o uncurry CONJ  o EQ_IMP_RULE)]       (* iff    *)
   in
   let rec ITAUT_TAC mvs n gl =
-    Interrupt.poll();
     if n <= 0 then failwith "ITAUT_TAC: Too deep" else
     ((FIRST_ASSUM (UNIFY_ACCEPT_TAC mvs)) ORELSE
      (ACCEPT_TAC TRUTH) ORELSE

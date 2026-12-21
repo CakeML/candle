@@ -58,8 +58,10 @@ fun main () =
       | _ => "unknown location"
     fun parse kernel text =
       (case CandleParser.parse text of
-         Inr decs =>
-           (case AstSexp.from_dec_list (neg_decs @ decs) of
+         Inr (decs, ws) =>
+           (List.app (fn (loc, msg) =>
+              TextIO.print_err ("Warning: " ^ msg ^ ", at " ^ loc_to_string loc ^ "\n")) ws;
+            case AstSexp.from_dec_list (neg_decs @ decs) of
               Sexp.Expr ses => print (Sexp.toString (Sexp.Expr (kernel @ ses)) ^ "\n")
             | _ => fail "Parsing failed: unexpected S-expression")
        | Inl (loc, msg) => fail (msg ^ "\nParsing failed at " ^ loc_to_string loc))

@@ -130,7 +130,7 @@ let (VALID:tactic->tactic) =
 (* Various simple combinators for tactics, identity tactic etc.              *)
 (* ------------------------------------------------------------------------- *)
 
-let (THEN),(THENL),then_,then1_ =
+let (THEN),(THENL),then1_ =
   let propagate_empty i [] = []
   and propagate_thm th i [] = INSTANTIATE_ALL i th in
   let compose_justs n just1 just2 insts2 i ths =
@@ -161,7 +161,7 @@ let (THEN),(THENL),then_,then1_ =
       let _,gls,_ as gstate = tac1 g in
       if gls = [] then tacsequence gstate []
       else tacsequence gstate tac2l in
-  then_,thenl_,then_,(fun tac1 tac2 -> thenl_ tac1 [tac2]);;
+  then_,thenl_,(fun tac1 tac2 -> thenl_ tac1 [tac2]);;
 
 let ((ORELSE): tactic -> tactic -> tactic) =
   fun tac1 tac2 g ->
@@ -829,24 +829,11 @@ let (pp_print_goalstack:Format.formatter->goalstack->unit),
       print_goalstate color_flag fmt p' gs in
   fn false, fn true;;
 
-(* ------------------------------------------------------------------------- *)
-(* Install printers for goal and goalstack.                                  *)
-(* ------------------------------------------------------------------------- *)
-
-let pp_goal, pp_goalstack =
-  let use_color = true in
-  if use_color then
-    Pretty_printer.token o Pretty.print_to_string pp_print_colored_goal,
-    Pretty_printer.token o Pretty.print_to_string pp_print_colored_goalstack
-  else
-    Pretty_printer.token o Pretty.print_to_string pp_print_goal,
-    Pretty_printer.token o Pretty.print_to_string pp_print_goalstack;;
-
-let print_goal = Pretty.print_stdout pp_print_goal;;
-let print_goalstack = Pretty.print_stdout pp_print_goalstack;;
+let print_goal = pp_print_goal Format.std_formatter;;
+let print_goalstack = pp_print_goalstack Format.std_formatter;;
 let PRINT_GOAL_TAC: tactic = fun gl -> print_goal gl; ALL_TAC gl;;
 let PRINT_COLORED_GOAL_TAC: tactic =
-    fun gl -> Pretty.print_stdout pp_print_colored_goal gl; ALL_TAC gl;;
+    fun gl -> pp_print_colored_goal Format.std_formatter gl; ALL_TAC gl;;
 let REMARK_TAC (s:string): tactic = fun gl -> remark s; ALL_TAC gl;;
 
 (* ------------------------------------------------------------------------- *)
@@ -960,12 +947,9 @@ let er tac =
     e_result
   end else begin
     (if !verbose then print_goalstack !current_goalstack);
-    remark (String.concat "" [
-                "\n(Rotating ";
-                Int.to_string n_subgoals_to_rotate;
-                " subgoal";
-                (if n_subgoals_to_rotate = 1 then "" else "s");
-                "...)\n\n"]);
+    remark (Printf.sprintf "\n(Rotating %d subgoal%s...)\n\n"
+        n_subgoals_to_rotate
+        (if n_subgoals_to_rotate = 1 then "" else "s"));
     let new_g = r n_subgoals_to_rotate in
     (* pop the latest subgoal so that one b() can fully roll back the state *)
     let cur_gs = !current_goalstack in
@@ -979,7 +963,7 @@ let set_goal(asl,w) =
   !current_goalstack;;
 
 let g t =
-  let fvs = sort (fun x y -> String.compare x y < 0) (map (fst o dest_var) (frees t)) in
+  let fvs = sort (<) (map (fst o dest_var) (frees t)) in
   (if fvs <> [] then
      let errmsg = end_itlist (fun s t -> s^", "^t) fvs in
      warn true ("Free variables in goal: "^errmsg)

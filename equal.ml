@@ -199,7 +199,6 @@ let (ONCE_DEPTH_CONV: conv->conv),
     (TOP_DEPTH_CONV: conv->conv),
     (TOP_SWEEP_CONV: conv->conv) =
   let THENQC conv1 conv2 tm =
-    Interrupt.poll ();
     try let th1 = conv1 tm in
         try let th2 = conv2(rand(concl th1)) in TRANS th1 th2
         with Failure _ -> th1
@@ -248,7 +247,7 @@ let (ONCE_DEPTH_CONV: conv->conv),
 
 let rec DEPTH_BINOP_CONV op conv tm =
   match tm with
-    Comb(Comb(op',l),r) when op' = op ->
+    Comb(Comb(op',l),r) when compare op' op = 0 ->
       let l,r = dest_binop op tm in
       let lth = DEPTH_BINOP_CONV op conv l
       and rth = DEPTH_BINOP_CONV op conv r in
@@ -345,4 +344,4 @@ let CACHE_CONV =
 (* A printer.                                                                *)
 (* ------------------------------------------------------------------------- *)
 
-let PRINT_TERM_CONV t = print_qterm t; Text_io.print "\n"; ALL_CONV t;;
+let PRINT_TERM_CONV t = Format.printf "%a\n" pp_print_qterm t; ALL_CONV t;;

@@ -47,11 +47,21 @@ structure Candle_boot = struct
               line, "\n", underline, "\n"] end
       | _ => "unknown location";
   in
+    (* Whether the parser's warnings are printed (to stderr). A phrase is
+       parsed after the phrases before it have run, so setting this affects
+       the phrases that follow. *)
+    val warnings = Ref True;
     (* Parses Candle source text. A failure is printed in the compiler's
        format and gives None. *)
     fun parse text =
       (case CandleParser.parse text of
-         Inr decs => Some decs
+         Inr (decs, ws) =>
+           ((if !warnings then
+               List.app (fn (loc, message) =>
+                 TextIO.print_err ("Warning: " ^ message ^ ", at " ^
+                                   locs_to_string text loc ^ "\n")) ws
+             else ());
+            Some decs)
        | Inl (loc, message) =>
            (print (message ^ "\nParsing failed at " ^
                    locs_to_string text loc ^ "\n");
@@ -208,18 +218,20 @@ structure Lexer = struct
 
   datatype directive =
       D_load
+    | D_loadt
     | D_need
     | D_use;
 
   fun string_of_directive d =
     case d of
       D_load => "load"
+    | D_loadt => "loadt"
     | D_need => "need"
     | D_use => "use";
 
   datatype token =
       T_begin | T_end | T_struct | T_sig | T_semis | T_newline
-    | T_use | T_needs | T_loads (* converted into directives *)
+    | T_use | T_needs | T_loads | T_loadt (* converted into directives *)
     | T_other string
     | T_symb string
     | T_comment string
@@ -251,6 +263,7 @@ structure Lexer = struct
     | T_spaces s => s
     | T_use => "#use"
     | T_loads => "loads"
+    | T_loadt => "loadt"
     | T_needs => "needs"
     | T_done => "(* shouldn't happen *)";
 
@@ -258,6 +271,7 @@ structure Lexer = struct
     case t of
       T_needs => Some D_need
     | T_loads => Some D_load
+    | T_loadt => Some D_loadt
     | T_use => Some D_use
     | _ => None;
 
@@ -271,22 +285,17 @@ structure Lexer = struct
       (* top-level directives *)
       ("#use",   T_use),
       ("needs",  T_needs),
-      ("loads",  T_loads)];
+      ("loads",  T_loads),
+      ("loadt",  T_loadt)];
     fun tok_from_keyword s =
       case Alist.lookup keywords s of
         None => T_other s
       | Some tok => tok;
-    val symchars = String.explode "#$&*+-/=>@^|~!?%<:.()[]{},";
-    fun is_symbol c = List.exists (fn x => x = c) symchars;
-    fun is_alpha c =
-      Char.<= #"a" c andalso Char.<= c #"z" orelse
-      Char.<= #"A" c andalso Char.<= c #"Z";
-    fun is_digit c =
-      Char.<= #"0" c andalso Char.<= c #"9";
+    fun is_symbol c = Char.contains "#$&*+-/=>@^|~!?%<:.()[]{}," c;
     fun is_name_char c =
-      is_alpha c orelse is_digit c orelse c = #"_" orelse c = #"'";
+      Char.isAlphaNum c orelse c = #"_" orelse c = #"'";
     fun is_int_char c =
-      is_digit c orelse c = #"_" orelse c = #"l" orelse c = #"L" orelse
+      Char.isDigit c orelse c = #"_" orelse c = #"l" orelse c = #"L" orelse
       c = #"n";
     (* The whitespace that ends a type variable's tick: space, newline, tab
        and carriage return. *)
@@ -434,11 +443,11 @@ structure Lexer = struct
           | Some c =>
               if quoteSym c then
                 scan_quote ()
-              else if is_digit c then
+              else if Char.isDigit c then
                 scan_int c
               else if is_symbol c then
                 scan_symb c
-              else if is_alpha c orelse c = #"_" then
+              else if Char.isAlpha c orelse c = #"_" then
                 scan_name c
               else if Char.isSpace c then
                 scan_spaces c
@@ -450,6 +459,19 @@ structure Lexer = struct
   end (* local *)
 
 end; (* struct *)
+
+(* ------------------------------------------------------------------------- *
+ * Redirects: upstream HOL Light files that Candle serves from its own files.
+ * ------------------------------------------------------------------------- *)
+
+structure Redirect = struct
+  val table = [("hol.ml", "candle/hol.ml"), ("fusion.ml", "candle/kernel.ml")];
+  (* The file served for a load of fname, as written in the directive. *)
+  fun resolve fname =
+    case Alist.lookup table fname of
+      Some f => f
+    | None => fname;
+end;
 
 (* ------------------------------------------------------------------------- *
  * CakeML struct: setting up REPL, reading/loading.
@@ -508,17 +530,18 @@ structure Cakeml = struct
        case TextIO.inputLinesFile #"\n" fname of
          None => None
        | Some lns =>
-           ((if List.exists (fn x => x = fname) (!loadedFiles) then ()
+           ((if List.member fname (!loadedFiles) then ()
              else loadedFiles := fname :: !loadedFiles);
             Some lns));
     fun load1 fname =
-      if List.exists (fn x => x = fname) (!loadedFiles) then
+      if List.member fname (!loadedFiles) then
         (print ("- Already loaded: " ^ fname ^ "\n");
          None)
       else
         load_file fname;
     fun load pragma fname =
       let
+        val fname = Redirect.resolve fname
         val paths = List.map (fn p => Filename.concat p fname) (!loadPath)
       in
         case List.find isFile paths of
@@ -530,12 +553,13 @@ structure Cakeml = struct
             let
               val loader = case pragma of
                              Lexer.D_load => load_file
+                           | Lexer.D_loadt => load_file
                            | Lexer.D_need => load1
                            | Lexer.D_use => load_use
             in
               case loader fname of
-                None => []
-              | Some ls => ls
+                None => (fname, [])
+              | Some ls => (fname, ls)
             end
       end;
     (* Instantiate lexer *)
@@ -594,10 +618,38 @@ structure Cakeml = struct
       case next_token () of
         Some (Lexer.T_spaces _) => next_nonspace ()
       | res => res;
+    (* OCaml's #install_printer and #remove_printer. Candle has no table of
+       printers: it prints a value of type t with the function pp_t in
+       scope. Such a phrase is dropped, with a warning. *)
+    fun is_printer_directive tok =
+      case tok of
+        Lexer.T_other s => s = "#install_printer" orelse s = "#remove_printer"
+      | _ => False;
+    fun warn_printer_directive tok =
+      case tok of
+        Lexer.T_other s =>
+          if !Candle_boot.warnings then
+            TextIO.print_err ("Warning: " ^ s ^ " is ignored; Candle prints a value of type t with the pp_t in scope, in " ^
+                              (case !stack of f::_ => f | [] => "the input") ^ "\n")
+          else ()
+      | _ => ();
+    fun skip_phrase () =
+      case next_token () of
+        None => ()
+      | Some Lexer.T_semis => ()
+      | Some Lexer.T_done => Buffer.push_front input_buffer Lexer.T_done
+      | Some _ => skip_phrase ();
     fun scan level =
       ((case next_token () of
          None => None
+       (* As in OCaml's #use, the end of a file ends its last phrase. *)
        | Some (Lexer.T_done) =>
+           if level = 0 andalso !hasContent then
+             (Buffer.push_front input_buffer Lexer.T_done;
+              prompt := !prompt1;
+              hasContent := False;
+              Some (Buffer.flush output_buffer))
+           else
            ((case popLoad () of
                Some (fname, rest) =>
                  (print ("- Finished loading " ^ fname ^ "\n");
@@ -605,6 +657,8 @@ structure Cakeml = struct
              | None => failwith "repl_glue.cml: scan - should be unreachable");
             scan level)
        | Some tok =>
+           if level = 0 andalso not (!hasContent) andalso is_printer_directive tok
+           then (warn_printer_directive tok; skip_phrase (); scan level) else
            (case Lexer.directive_of_token tok of
               Some dir =>
                 if level = 0 then scan_directive level dir
@@ -630,9 +684,9 @@ structure Cakeml = struct
           (case next_nonspace () of
            (* OK directive, perform load: *)
              Some (Lexer.T_semis) =>
-               let val lines = load dir fname in
+               let val (path, lines) = load dir fname in
                  if List.null lines then scan level else
-                   (pushLoad fname;
+                   (pushLoad path;
                     userInput := False;
                     scan_lines lines;
                     scan level)

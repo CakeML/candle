@@ -49,8 +49,7 @@ module type NUM = sig
 
   val min_num : num -> num -> num
   val max_num : num -> num -> num
-  val compare : num -> num -> int
-  val gcd_num : num -> num -> num
+  val compare_num : num -> num -> int
 
   val ( **/) : num -> num -> num
   val power_num : num -> num -> num
@@ -70,6 +69,20 @@ let pp_num n =
   | Rat r -> pp_rat r
 ;;
 
+module Candle = struct
+  include Candle
+  (* The normal form of a num: a rational with denominator 1 is an Int. *)
+  let num_fix n =
+    match n with
+    | Int i -> n
+    | Rat r ->
+        if Cake.Rat.denominator r = 1 then
+          Int (Cake.Rat.numerator r)
+        else if Cake.Rat.denominator r = 0 then
+          failwith "num_fix: division by zero"
+        else n
+end;;
+
 module Num (* : NUM*) = struct
 
 type num = num;;
@@ -86,17 +99,6 @@ let numerator n =
   | Rat r -> Int (Cake.Rat.numerator r)
 ;;
 
-let num_fix n =
-  match n with
-  | Int i -> n
-  | Rat r ->
-      if Cake.Rat.denominator r = 1 then
-        Int (Cake.Rat.numerator r)
-      else if Cake.Rat.denominator r = 0 then
-        failwith "num_fix: division by zero"
-      else n
-;;
-
 let abs_num n =
   match n with
   | Int i -> Int (abs i)
@@ -109,10 +111,6 @@ let sign_num n =
   match n with
   | Int i -> sign i
   | Rat r -> sign (Cake.Rat.numerator r)
-;;
-
-(* The Rat type operations normalize results *)
-let norm n = num_fix n
 ;;
 
 let num_of_int i = Int i
@@ -163,7 +161,7 @@ let (+/) x y =
   | Rat r, Int i -> Rat (Cake.Rat.(+) r (Cake.Rat.fromInt i))
   | Rat i, Rat j -> Rat (Cake.Rat.(+) i j)
 ;;
-let (+/) x y = num_fix (x +/ y);;
+let (+/) x y = Candle.num_fix (x +/ y);;
 let add_num = (+/);;
 
 let (-/) x y =
@@ -173,7 +171,7 @@ let (-/) x y =
   | Rat r, Int i -> Rat (Cake.Rat.(-) r (Cake.Rat.fromInt i))
   | Rat i, Rat j -> Rat (Cake.Rat.(-) i j)
 ;;
-let (-/) x y = num_fix (x -/ y);;
+let (-/) x y = Candle.num_fix (x -/ y);;
 let sub_num = (-/);;
 
 let ( */) x y =
@@ -183,7 +181,7 @@ let ( */) x y =
   | Rat r, Int i -> Rat (Cake.Rat.( * ) r (Cake.Rat.fromInt i))
   | Rat i, Rat j -> Rat (Cake.Rat.( * ) i j)
 ;;
-let ( */) x y = num_fix (x */ y);;
+let ( */) x y = Candle.num_fix (x */ y);;
 let mul_num = ( */);;
 
 let (//) x y =
@@ -193,7 +191,7 @@ let (//) x y =
   | Rat r, Int i -> Rat (Cake.Rat.(/) r (Cake.Rat.fromInt i))
   | Rat i, Rat j -> Rat (Cake.Rat.(/) i j)
 ;;
-let (//) x y = num_fix (x // y);;
+let (//) x y = Candle.num_fix (x // y);;
 let div_num = (//);;
 
 let quo_num x y =
@@ -262,7 +260,7 @@ let ceiling_num n =
   | Rat r -> Int (Cake.Rat.ceiling r)
 ;;
 
-let compare x y =
+let compare_num x y =
   let rat_compare x y =
     if Cake.Rat.(<) x y then -1 else if Cake.Rat.(>) x y then 1 else 0 in
   match x, y with
@@ -272,12 +270,12 @@ let compare x y =
   | Rat i, Rat j -> rat_compare i j
 ;;
 
-let ( </) x y = compare x y < 0;;
-let ( <=/) x y = compare x y <= 0;;
-let ( >/) x y = compare x y > 0;;
-let ( >=/) x y = compare x y >= 0;;
-let ( =/) x y = compare x y = 0;;
-let ( <>/) x y = compare x y <> 0;;
+let ( </) x y = compare_num x y < 0;;
+let ( <=/) x y = compare_num x y <= 0;;
+let ( >/) x y = compare_num x y > 0;;
+let ( >=/) x y = compare_num x y >= 0;;
+let ( =/) x y = compare_num x y = 0;;
+let ( <>/) x y = compare_num x y <> 0;;
 
 let lt_num = ( </);;
 let le_num = ( <=/);;
@@ -287,66 +285,7 @@ let eq_num = ( =/);;
 
 let min_num x y = if x <=/ y then x else y;;
 let max_num x y = if x >=/ y then x else y;;
-let gcd_num x y =
-  match x, y with
-  | Int i, Int j -> Int (abs (Cake.Int.gcd i j))
-;;
 
 let succ_num n = Int 1 +/ n;;
 
 end;; (* struct *)
-
-(* There's no 'open': *)
-
-let num_of_int = Num.num_of_int;;
-let int_of_num = Num.int_of_num;;
-let string_of_num = Num.string_of_num;;
-let float_of_num = Num.float_of_num;;
-let num_of_string = Num.num_of_string;;
-let denominator = Num.denominator;;
-let numerator = Num.numerator;;
-let minus_num = Num.minus_num;;
-let abs_num = Num.abs_num;;
-let floor_num = Num.floor_num;;
-let round_num = Num.round_num;;
-let ceiling_num = Num.ceiling_num;;
-
-let ( +/ ) = Num.( +/);;
-let ( -/ ) = Num.( -/);;
-let ( */ ) = Num.( */);;
-let ( // ) = Num.( //);;
-
-let add_num = Num.add_num ;;
-let sub_num = Num.sub_num ;;
-let mul_num = Num.mul_num ;;
-let div_num = Num.div_num ;;
-
-(* These operations are for integers (unit denominator) *)
-
-let quo_num = Num.quo_num;;
-let mod_num = Num.mod_num;;
-
-let ( </ ) = Num.( </);;
-let ( >/ ) = Num.( >/);;
-let ( <=/ ) = Num.( <=/);;
-let ( >=/ ) = Num.( >=/);;
-let ( =/ ) = Num.( =/);;
-let ( <>/ ) = Num.( <>/);;
-
-let lt_num = Num.lt_num;;
-let le_num = Num.le_num;;
-let gt_num = Num.gt_num;;
-let ge_num = Num.ge_num;;
-let eq_num = Num.eq_num;;
-
-let min_num = Num.min_num;;
-let max_num = Num.max_num;;
-let compare = Num.compare;;
-let gcd_num = Num.gcd_num;;
-
-let ( **/) = Num.( **/);;
-let power_num = Num.power_num;;
-
-let is_integer_num = Num.is_integer_num;;
-
-let succ_num = Num.succ_num;;

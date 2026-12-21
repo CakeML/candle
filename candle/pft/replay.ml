@@ -11,7 +11,8 @@ let load_th name = assoc name (!saved_ths);;
 let print_saved () =
   do_list (fun (s, th) ->
       print_endline (s ^ ": ");
-      Pretty.print_stdout pp_print_colored_thm th;
+      pp_print_colored_thm Format.std_formatter th;
+      Format.print_flush ();
       print_newline ()
     ) !saved_ths;;
 

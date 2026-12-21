@@ -197,6 +197,17 @@ let compute defn_eqs tm =
 (* We'll install some overloads to make it easier to build cexps.             *)
 (* -------------------------------------------------------------------------- *)
 
+(* overload_interface, but the overload is put last in the interface, so it   *)
+(* is the last choice (HOL4's inferior overloads).                            *)
+let inferior_overload_interface (sym,tm) =
+  let gty = try assoc sym (!the_overload_skeletons) with Failure _ ->
+            failwith ("symbol \""^sym^"\" is not overloadable") in
+  let (name,ty) as namty = try dest_const tm with Failure _ -> dest_var tm in
+  if not (can (type_match gty ty) [])
+  then failwith "Not an instance of type skeleton" else
+  let interface = filter ((<>) (sym,namty)) (!the_interface) in
+  the_interface := interface @ [(sym,namty)];;
+
 make_overloadable "LTc"     `:A->A->A`;;
 make_overloadable "DIVc"    `:A->A->A`;;
 make_overloadable "MODc"    `:A->A->A`;;
