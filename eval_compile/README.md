@@ -43,6 +43,26 @@ difference.  Not copied: upstream's README.md, Makefile, examples/,
 scripts/, tests/ and tame/ (a port of the Isabelle enumeration of tame
 graphs from the Flyspeck project).
 
+This copy also moves two parts of upstream's files, verbatim, into files of
+their own, each marked "Upstream:" where it was:
+
+- eval_core.hl: the part of eval_support.hl that code generated with the
+  compiler's defaults refers to (trans_opt, is_true_th, standardize,
+  split_thm and the definitions they use), with find_full_path, which pairs
+  with follow_full_path.  eval_support.hl needs it and keeps the rest: the
+  support for the compiler's options (error reports, call counters, memo
+  tables, argument lists, abstraction elimination) and for the database.
+- eval_default_rules.hl: the conversions and theorems that default_db
+  registers by name, which generated code calls.  It needs only
+  eval_core.hl; eval_default_db.hl needs it and keeps default_db.
+
+Loading eval_support.hl or eval_default_db.hl defines what it does upstream.
+Code generated with the defaults needs only eval_core.hl and the rules it
+names, not the database or the compiler; Candle loads only these.  This
+bounds the library code that generated code depends on; a generated file may
+still need type annotations to load in Candle, which does not relax the
+value restriction as OCaml does.
+
 Copyright / License
 -------------------
 

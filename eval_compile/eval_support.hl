@@ -14,15 +14,10 @@
 (* This file is distributed under the terms of the MIT licence               *)
 (* ========================================================================= *)
 
-let trans_opt th_opt th =
-  match th_opt with
-  | None -> th
-  | Some th0 -> TRANS th0 th;;
+(* Upstream: trans_opt and is_true_th are defined here; moved to
+   eval_core.hl. *)
+needs "eval_compile/eval_core.hl";;
 
-let is_true_th th =
-  match concl th with
-  | Comb (_, Const ("T", _)) -> true
-  | _ -> false;;
 
 (* Evaluation errors *)
 
@@ -298,139 +293,11 @@ let analyze_arg_lists () =
     |> List.map (fun (name, args) -> name, analyze_arg_list args)
     |> List.sort (fun (_, (v1, _)) (_, (v2, _)) -> compare v2 v1);;
 
-(* A performance improvement trick from calc_num.ml *)
-let standardize, standardize_tm, standardize_list, standardize_reset,
-  standardize_enable =
-  let cache = Hashtbl.create 100 in
-  let enabled = ref true in
-  let find t =
-    try Hashtbl.find cache t
-    with Not_found -> Hashtbl.add cache t t; t in
-  let rec replace tm =
-    match tm with
-    | Var _ | Const _ -> find tm
-    | Comb (s, t) -> (* find @@*) mk_comb (replace s, replace t)
-    | Abs (v, b) -> (* find @@*) mk_abs (replace v, replace b) in
-  let st th =
-    let concl' = replace (concl th) in
-    EQ_MP (REFL concl') th in
-  let get () = Hashtbl.fold (fun _ t ts -> t :: ts) cache [] in
-  let reset () = Hashtbl.clear cache in
-  let enable flag = enabled := flag in
-    (fun th -> if !enabled then st th else th),
-    (fun tm -> if !enabled then replace tm else tm),
-    get, reset, enable;;
-
-let strip_comb_gabs tm =
-  match strip_comb tm with
-  | Const ("GABS", _) as op, a1 :: args -> mk_comb (op, a1), args
-  | op, args as r -> r;;
-
-let inst_type_thms ty ths =
-  let inst_type th =
-    let op, _ = concl th |> dest_eq |> fst |> strip_comb_gabs in
-    let tyi = type_match (type_of op) ty [] in
-    INST_TYPE tyi th in
-  List.map inst_type ths;;
-
-(* The same as find_path but also considers variables in Abs *)
-let find_full_path =
-  let rec find p tm =
-    match tm with
-    | _ when p tm -> []
-    | Abs (v, b) -> (try "b" :: find p b with Failure _ -> "v" :: find p v)
-    | Comb (l, r) -> (try "r" :: find p r with Failure _ -> "l" :: find p l)
-    | _ -> failwith "find_full_path" in
-  fun p tm ->
-    implode (find p tm);;
-
-let follow_full_path =
-  let rec follow s tm =
-    match s with
-    | [] -> tm
-    | "v" :: t -> follow t (bndvar tm)
-    | "b" :: t -> follow t (body tm)
-    | "r" :: t -> follow t (rand tm)
-    | "l" :: t -> follow t (rator tm)
-    | _ -> failwith "follow_full_path" in
-  fun s tm ->
-    follow (explode s) tm;;
-
-let dest_pattern =
-  let dest_geq = dest_binary "GEQ" in
-  let dest_simple_pattern tm =
-    let _, body = strip_abs tm |> snd |> strip_exists in
-    match strip_comb body with
-    | Const ("_UNGUARDED_PATTERN", _), [lhs; rhs] ->
-      fst (dest_geq lhs), None, fst (dest_geq rhs)
-    | Const ("_GUARDED_PATTERN", _), [lhs; guard; rhs] ->
-      fst (dest_geq lhs), Some guard, fst (dest_geq rhs)
-    | _ -> failwith ("dest_simple_pattern: " ^ string_of_term tm) in
-  let rec dest tm =
-    match tm with
-    | Comb (Comb (Const ("_SEQPATTERN", _), pat), rest) ->
-      dest_simple_pattern pat :: dest rest
-    | Abs _ -> [dest_simple_pattern tm]
-    | _ -> failwith ("dest_pattern: " ^ string_of_term tm) in
-  dest;;
-
-let dest_match tm =
-  match strip_comb tm with
-  | Const ("_MATCH", _), [arg; pat] -> Some arg, dest_pattern pat
-  | Const ("_FUNCTION", _), [pat] -> None, dest_pattern pat
-  | Const ("_FUNCTION", _), [pat; arg] -> Some arg, dest_pattern pat
-  | _ -> failwith "dest_match";;
-
-let eliminate_top_match th =
-  let tm = concl th in
-  let _, rhs = dest_eq tm in
-  match dest_match rhs with
-  | Some arg, pats when forall
-    (function (_, None, _) -> true | _ -> false) pats ->
-    map (fun (p, _, body) ->
-      let inst = term_match [] arg p in
-      let body' =
-        let fv = frees p in
-        let _, subs, _ = inst in
-        subst (filter (fun (_, v) -> not (mem v fv)) subs) body in
-      let th1 = INSTANTIATE inst th in
-      let th_concl = mk_eq (th1 |> concl |> rand, body') in
-      let th2 = prove(th_concl,
-        CONV_TAC (TOP_DEPTH_CONV MATCH_CONV) THEN
-        SIMP_TAC[COND_ID]
-        THEN TRY ARITH_TAC) in
-      TRANS th1 th2) pats
-  | _ -> failwith "eliminate_top_match";;
-
-let rec GEN_BETAS_CONV tm =
-  (GEN_BETA_CONV ORELSEC (RATOR_CONV GEN_BETAS_CONV THENC GEN_BETA_CONV)) tm;;
-
-let rec BODY_CONJUNCTS th =
-  if is_forall (concl th) then
-    BODY_CONJUNCTS (SPEC_ALL th)
-  else if is_conj (concl th) then
-    BODY_CONJUNCTS (CONJUNCT1 th) @ BODY_CONJUNCTS (CONJUNCT2 th)
-  else [th];;
-
-let eq_intro thm =
-  if is_eq (concl thm) then thm else
-  if is_neg (concl thm) then EQF_INTRO thm
-  else EQT_INTRO thm;;
-
-let split_thm =
-  let rewrites = [
-    (* MESON[] `!P Q. P /\ Q <=> if P then Q else F`; *)
-    (* MESON[] `!P Q. P \/ Q <=> if P then T else Q`; *)
-    MESON[] `!P X Y. (if ~P then X else Y) <=> (if P then Y else X)`;
-  ] in
-  let split th =
-    let ths = try eliminate_top_match th with _ -> [th] in
-    List.map eq_intro ths in
-  fun th ->
-    BODY_CONJUNCTS th
-      |> List.map split
-      |> flat
-      |> List.map (fun th -> PURE_REWRITE_RULE rewrites th);;
+(* Upstream: standardize, standardize_tm, standardize_list,
+   standardize_reset, standardize_enable, strip_comb_gabs, inst_type_thms,
+   find_full_path, follow_full_path, dest_pattern, dest_match,
+   eliminate_top_match, GEN_BETAS_CONV, BODY_CONJUNCTS, eq_intro and
+   split_thm are defined here; moved to eval_core.hl. *)
 
 let find_abs_and_match =
   let rec find acc tm =

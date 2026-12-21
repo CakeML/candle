@@ -11,11 +11,14 @@ hol.ml for every test.
 The Candle REPL transcript for each test is written to its own temporary log
 file under /tmp (via tempfile.mkstemp), e.g. /tmp/candle-100_arithmetic-XXXX.log.
 
-Two suites are available:
+Three suites are available:
   * REGRESSION - a small subset, run by default.
   * TOP100     - the full "Top 100 theorems" set (holtest.mk's
                  GREAT_100_THEOREMS plus the remaining HOL Light entries on
-                 Freek Wiedijk's list), run with --top100.
+                 Freek Wiedijk's list), run with --top100, except the
+                 entries of LONG, which it reports as skipped.
+  * LONG       - the Top 100 entries that take hours and a larger heap,
+                 run one at a time with --long.
 """
 import sys
 import os
@@ -36,6 +39,11 @@ CANDLE_ROOT = Path(__file__).resolve().parent.parent
 # Set via CML_HEAP_SIZE (MB) per candle process; parallelism is capped so the
 # combined heap reservation stays within available memory.
 TOP100_HEAP_MB = 6000
+
+# The LONG suite: heap per process, and the default for --timeout. Its tests
+# run single phrases that print no binding for hours (4CT/make's Part 2).
+LONG_HEAP_MB = 30000
+LONG_TIMEOUT = 48 * 3600
 
 # ---------------------------------------------------------------------------
 # Exceptions
@@ -164,8 +172,8 @@ TOP100 = [
     _t("100/two_squares"),
     _t("100/unsolvability"),
     _t("100/wilson"),
-    # Theorems on Freek Wiedijk's list proved outside 100/.
-    _t("4CT/make"),                              # 32 Four Colour Theorem
+    # Theorems on Freek Wiedijk's list proved outside 100/ (32, the Four
+    # Colour Theorem, is in LONG).
     _t("Arithmetic/make"),                       # 6  Goedel incompleteness
     _t("Autoformalization/godel_completeness"),  # 24 Independence of CH
     _t("Autoformalization/puiseux"),             # 41 Puiseux's theorem
@@ -173,9 +181,14 @@ TOP100 = [
     _t("Probability/clt"),                       # 47 CLT; also 62 (martingales.ml)
 ]
 
+# Top 100 entries that take hours: --top100 skips them and says so.
+LONG = [
+    _t("4CT/make"),                              # 32 Four Colour Theorem
+]
+
 # Lookup by name, so --test can reuse multi-file definitions (e.g. the
 # bertrand-primerecip pairing) rather than always assuming "<name>.ml".
-BY_NAME = {t.name: t for t in TOP100}
+BY_NAME = {t.name: t for t in TOP100 + LONG}
 
 
 # ---------------------------------------------------------------------------
@@ -364,7 +377,7 @@ class Reporter:
     }
 
     @staticmethod
-    def print_summary(results, wall):
+    def print_summary(results, wall, skipped=()):
         print()
         print(f"{'Test':<40} {'Status':>6} {'Time':>9}")
         print("-" * 58)
@@ -388,6 +401,9 @@ class Reporter:
         print(f"Sum of per-test time: {sum_total:.1f}s")
         print(f"Wall clock:           {wall:.1f}s")
         print(f"Average hol.ml load:  {avg_hol:.1f}s")
+        if skipped:
+            print(f"Skipped (long-running, run with --long): "
+                  f"{', '.join(t.name for t in skipped)}")
 
         failures = [r for r in results if r.status in (TestStatus.FAIL, TestStatus.TIMEOUT)]
         if failures:
@@ -471,6 +487,11 @@ def main():
         help="Run the full Top 100 theorems suite instead of the regression subset",
     )
     parser.add_argument(
+        "--long", action="store_true",
+        help="Run the long-running Top 100 entries, one at a time, instead "
+             "of the regression subset",
+    )
+    parser.add_argument(
         "--test", nargs="+",
         help="Run specific test name(s), e.g. 100/arithmetic (overrides suite selection)",
     )
@@ -483,42 +504,55 @@ def main():
         help="Number of parallel workers (default: CPU count - 1)",
     )
     parser.add_argument(
-        "--timeout", type=int, default=3600,
-        help="Max seconds without a new top-level binding or load event (default: 3600)",
+        "--timeout", type=int, default=None,
+        help="Max seconds without a new top-level binding or load event "
+             f"(default: 3600; {LONG_TIMEOUT} with --long)",
     )
 
     args = parser.parse_args()
 
+    skipped = []
+    running_long = args.long and not args.test
     if args.test:
         tests = [BY_NAME.get(name, _t(name)) for name in args.test]
-        running_top100 = False
+        heap_mb = None
+    elif running_long:
+        tests = LONG
+        heap_mb = LONG_HEAP_MB
     elif args.top100:
         tests = TOP100
-        running_top100 = True
+        heap_mb = TOP100_HEAP_MB
+        skipped = LONG
     else:
         tests = REGRESSION
-        running_top100 = False
+        heap_mb = None
+    if args.timeout is None:
+        args.timeout = LONG_TIMEOUT if running_long else 3600
 
     if args.list:
         for t in tests:
             extra = f"  ({', '.join(t.files)})" if t.files != (f"{t.name}.ml",) else ""
             print(f"  {t.name}{extra}")
         print(f"\n{len(tests)} test(s)")
+        if skipped:
+            print(f"Skipped (long-running, run with --long): "
+                  f"{', '.join(t.name for t in skipped)}")
         return
 
-    # The Top 100 suite gets a larger heap; cap parallelism so the combined
-    # per-process heap reservation does not exceed available memory.
+    # The Top 100 and long suites get a larger heap; cap parallelism so the
+    # combined per-process heap reservation does not exceed available memory.
     child_env = None
-    jobs = args.jobs
-    if running_top100:
-        child_env = {**os.environ, "CML_HEAP_SIZE": str(TOP100_HEAP_MB)}
-        jobs = cap_jobs_for_heap(args.jobs, TOP100_HEAP_MB)
-        if jobs < args.jobs:
-            print(f"Capping workers {args.jobs} -> {jobs}: {TOP100_HEAP_MB} MB heap "
-                  f"x {args.jobs} workers exceeds available RAM.")
+    jobs = 1 if running_long else args.jobs
+    if heap_mb is not None:
+        child_env = {**os.environ, "CML_HEAP_SIZE": str(heap_mb)}
+        capped = cap_jobs_for_heap(jobs, heap_mb)
+        if capped < jobs:
+            print(f"Capping workers {jobs} -> {capped}: {heap_mb} MB heap "
+                  f"x {jobs} workers exceeds available RAM.")
+        jobs = capped
 
     results, wall = run_suite(tests, jobs, args.timeout, child_env)
-    Reporter.print_summary(results, wall)
+    Reporter.print_summary(results, wall, skipped)
 
     unexpected = [r for r in results if r.status in (TestStatus.FAIL, TestStatus.TIMEOUT)]
     sys.exit(1 if unexpected else 0)

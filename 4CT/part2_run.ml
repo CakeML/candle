@@ -80,7 +80,8 @@ let p2_run_parallel idxs =
     k,i,th,t2 -. t1 in
   Printf.printf "===P2_PARALLEL: %d configs, %d domains===\n%!"
     n (max 1 (min ndomains n));
-  let res = Array.to_list ((!par_mapper).par_map ndomains check jobs) in
+  (* Upstream: let res = Array.to_list ((!par_mapper).par_map ndomains check jobs) in *)
+  let res = Array.to_list (par_map_seq ndomains check jobs) in
   let wall = !par_time() -. t0 and cpu = Sys.time() -. c0 in
   let good = sort (fun (k,_,_,_) (k',_,_,_) -> k < k')
                   (mapfilter (function Some r -> r | None -> fail()) res) in

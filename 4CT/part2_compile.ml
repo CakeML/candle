@@ -11,6 +11,14 @@
 (* ========================================================================= *)
 
 needs "4CT/part2_eval.ml";;
+(* Upstream: the next needs is not here, and p1_build_db_fo3 is in
+   part2_eval.ml. *)
+needs "eval_compile/eval_default_db.hl";;
+
+let p1_build_db_fo3 extra =
+  let db = default_db "p2fo3" in
+  set_rule db `cprsize` ~name:"conv_cprsize";
+  ignore(add_thms db (p1_kempe_thms_fo3() @ extra)); db;;
 
 let part2_compiled_fo3 = "4CT/part2_compiled.hl";;
 
