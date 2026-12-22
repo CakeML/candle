@@ -551,6 +551,9 @@ module String = struct
   let compare x y = Candle.ordering_to_int Cake.String.compare x y
   let escaped s = Cake.String.escape_str s
   let concat sep ss = Cake.String.concatWith sep ss
+  let split_on_char c s = Cake.String.fields (fun d -> d = c) s
+  (* Not Cake.String.translate, which applies f to the last character first. *)
+  let map f s = Cake.String.implode (Cake.List.map f (Cake.String.explode s))
   let uppercase_ascii s =
     let up c = let n = Cake.Char.ord c in
       if n >= 97 && n <= 122 then Cake.Char.chr (n - 32) else c in

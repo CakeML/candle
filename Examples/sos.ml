@@ -654,8 +654,13 @@ let scale_then =
     and obj' = vec_cmul cd2 obj in
     let max1 = itlist maximal_element mats' (num 0)
     and max2 = maximal_element (snd obj') (num 0) in
-    let scal1 = pow2 (20-int_of_float(log(float_of_num max1) /. log 2.0))
-    and scal2 = pow2 (20-int_of_float(log(float_of_num max2) /. log 2.0)) in
+    (* Upstream: no case for zero, which gives int_of_float an infinity;
+       OCaml leaves the result unspecified. *)
+    let scale m =
+      if m =/ num 0 then pow2 20
+      else pow2 (20-int_of_float(log(float_of_num m) /. log 2.0)) in
+    let scal1 = scale max1
+    and scal2 = scale max2 in
     let mats'' = map (mapf (fun x -> x */ scal1)) mats'
     and obj'' = vec_cmul scal2 obj' in
     solver obj'' mats'';;
