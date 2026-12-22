@@ -41,8 +41,8 @@ CANDLE_ROOT = Path(__file__).resolve().parent.parent
 TOP100_HEAP_MB = 6000
 
 # The LONG suite: heap per process, and the default for --timeout. Its tests
-# run single phrases that print no binding for hours (4CT/make's Part 2).
-LONG_HEAP_MB = 30000
+# run single phrases that print no binding for hours (4CT's Part 2).
+LONG_HEAP_MB = 40000
 LONG_TIMEOUT = 48 * 3600
 
 # ---------------------------------------------------------------------------
@@ -101,7 +101,7 @@ REGRESSION = [
 
 # The full "Top 100 theorems" suite: GREAT_100_THEOREMS from holtest.mk, plus
 # the files needed to load every theorem Freek Wiedijk's list credits to HOL
-# Light (#23, Pythagorean triples, is not in this repo).
+# Light (#33, Fermat's Last Theorem, is in hol-light-family/Fermat).
 # bertrand-primerecip is special: primerecip.ml depends on bertrand.ml, so both
 # are loaded (in order) in the same session.
 TOP100 = [
@@ -178,12 +178,17 @@ TOP100 = [
     _t("Autoformalization/godel_completeness"),  # 24 Independence of CH
     _t("Autoformalization/puiseux"),             # 41 Puiseux's theorem
     _t("Examples/pell"),                         # 39 Pell's equation
+    _t("Library/pythagorean"),                   # 23 Pythagorean triples
     _t("Probability/clt"),                       # 47 CLT; also 62 (martingales.ml)
 ]
 
 # Top 100 entries that take hours: --top100 skips them and says so.
 LONG = [
-    _t("4CT/make"),                              # 32 Four Colour Theorem
+    # 32 Four Colour Theorem, with its computations evaluated by cv. The same
+    # proof by 4CT/make.ml evaluates them by 4CT's own interpreters, which
+    # take several times as long in Candle.
+    # _t("4CT/make"),
+    _t("4CT/cval/make_cv"),                      # 32 Four Colour Theorem
 ]
 
 # Lookup by name, so --test can reuse multi-file definitions (e.g. the
