@@ -57,10 +57,12 @@ let float_tm_of_float =
       else
         t, k in
       fun f ->
-        if f = 0.0 then
+        (* Upstream: if f = 0.0 then; Candle's = distinguishes -0.0. *)
+        if f = 0.0 || f = -. 0.0 then
           false, f, 0
         else
-    let s, x = if f < 0.0 then true, -.f else false, f in
+    (* Upstream: if f < 0.0; Candle's < orders floats by bit pattern. *)
+    let s, x = if Float.compare f 0.0 < 0 then true, -.f else false, f in
     let e = -.floor (log x /. log_b) in
     let k = -int_of_float e in
     let t, n = fix (x *. (b ** e)) k in

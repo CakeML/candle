@@ -21,6 +21,8 @@ let (||) x y = x || y;;
 let log x = Cake.Double.ln x;;
 let exp x = Cake.Double.exp x;;
 let sqrt x = Cake.Double.sqrt x;;
+let infinity = 1.0 /. 0.0;;
+let nan = 0.0 /. 0.0;;
 let abs_float x = Cake.Double.abs x;;
 
 (* negint and negfloat come from repl_glue.cml: Candle syntax cannot
@@ -510,6 +512,7 @@ module List = struct
   let mem a set = Cake.List.member a set
   let rev xs = Cake.List.rev xs
   let concat xss = Cake.List.concat xss
+  let flatten xss = Cake.List.concat xss
   let rev_append l1 l2 =
     let rec aux acc l =
       match l with

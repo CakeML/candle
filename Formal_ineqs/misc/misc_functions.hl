@@ -10,7 +10,7 @@
 (* Miscellaneous functions                                                    *)
 (* -------------------------------------------------------------------------- *)
 
-#load "unix.cma";;
+(* Upstream: #load "unix.cma";; *)
 
 module Misc_functions = struct
 
@@ -20,9 +20,9 @@ let error msg tms ths = raise (Error (msg, tms, ths));;
 
 let error_msg msg = raise (Error (msg, [], []));;
 
-let error_fmt str fmt =
-  let msg = sprintf str fmt in
-    error_msg msg;;
+(* Upstream: let error_fmt str fmt =
+     let msg = sprintf str fmt in
+       error_msg msg;; *)
 
 (* A little faster version of PROVE_HYP *)
 let MY_PROVE_HYP hyp th = EQ_MP (DEDUCT_ANTISYM_RULE hyp th) hyp;;
@@ -46,12 +46,12 @@ let pair_of_list = function
 
 (* Applies f to arg n times and returns the total execution time *)
 let test n f arg =
-  let start = Unix.gettimeofday() in
+  let start = Sys.time() (* Upstream: Unix.gettimeofday() *) in
   let result = f arg in
     for i = 1 to n - 1 do
       let _ = f arg in ()
     done;
-    result, Unix.gettimeofday() -. start;;
+    result, Sys.time() (* Upstream: Unix.gettimeofday() *) -. start;;
 
 (* Do not use when msg is not a fixed string *)
 let assert_msg (cond, msg) =

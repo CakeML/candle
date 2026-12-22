@@ -28,12 +28,12 @@ let my_add h key v =
   else ();
   Hashtbl.add h key v;;
 
-let le_table = Hashtbl.create cache_size and
-    add_table = Hashtbl.create cache_size and
-    sub_table = Hashtbl.create cache_size and
-    sub_le_table = Hashtbl.create cache_size and
-    mul_table = Hashtbl.create cache_size and
-    div_table = Hashtbl.create cache_size;;
+let le_table : (string, thm) Hashtbl.t = Hashtbl.create cache_size and
+    add_table : (string, thm) Hashtbl.t = Hashtbl.create cache_size and
+    sub_table : (string, thm) Hashtbl.t = Hashtbl.create cache_size and
+    sub_le_table : (string, thm * thm) Hashtbl.t = Hashtbl.create cache_size and
+    mul_table : (string, thm) Hashtbl.t = Hashtbl.create cache_size and
+    div_table : (string, thm) Hashtbl.t = Hashtbl.create cache_size;;
 
 (* Counters for collecting stats *)
 let suc_counter = ref 0 and
@@ -57,7 +57,7 @@ let reset_cache () =
     clear le_table;
     clear add_table;
     clear sub_table;
-    clear sub_le_table;
+    Hashtbl.clear sub_le_table; (* Upstream: clear sub_le_table; *)
     clear mul_table;
     clear div_table;;
 
@@ -88,7 +88,7 @@ let print_stat () =
   let le_str = sprintf "le = %d (le_hash = %d)\n" !le_counter (len le_table) in
   let add_str = sprintf "add = %d (add_hash = %d)\n" !add_counter (len add_table) in
   let sub_str = sprintf "sub = %d (sub_hash = %d)\n" !sub_counter (len sub_table) in
-  let sub_le_str = sprintf "sub_le = %d (sub_le_hash = %d)\n" !sub_le_counter (len sub_le_table) in
+  let sub_le_str = sprintf "sub_le = %d (sub_le_hash = %d)\n" !sub_le_counter (Hashtbl.length sub_le_table) (* Upstream: (len sub_le_table) *) in
   let mul_str = sprintf "mul = %d (mul_hash = %d)\n" !mul_counter (len mul_table) in
   let div_str = sprintf "div = %d (div_hash = %d)\n" !div_counter (len div_table) in
     print_string (suc_pre_str ^ cmp0_str ^ lt_str ^ even_odd_str ^

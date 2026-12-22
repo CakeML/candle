@@ -528,14 +528,14 @@ let normalize_result norm_flag v1 imp_th1 domain_sub_th pass_thm =
 (* Verifies the given inequality *)
 (* Returns the final theorem and verification statistics *)
 let verify_ineq0 params0 norm_flag pp ineq_tm var_names (lo_tm, hi_tm) rewrite_thms =
-  let total_start = Unix.gettimeofday() in
+  let total_start = Sys.time() (* Upstream: Unix.gettimeofday() *) in
   let imp_th1 = mk_standard_ineq rewrite_thms ineq_tm in
   let ineq_tm1 = (lhand o lhand o concl) imp_th1 in
     if frees ineq_tm1 = [] then
       let i_fun = build_interval_fun ineq_tm1 in
       let th0 = eval_interval_fun pp i_fun [] [] in
       let th1 = float_interval_lt0 th0 in
-      let total = Unix.gettimeofday() -. total_start in
+      let total = Sys.time() (* Upstream: Unix.gettimeofday() *) -. total_start in
 	MP imp_th1 th1,
   {total_time = total; formal_verification_time = total; certificate = Certificate.dummy_stats}
     else
@@ -582,16 +582,16 @@ let verify_ineq0 params0 norm_flag pp ineq_tm var_names (lo_tm, hi_tm) rewrite_t
 	  let _ = !info_print_level < 1 || (report0 " done\n"; true) in
 
 	  let _ = !info_print_level < 1 || (report0 "Formal verification... "; true) in
-	  let start = Unix.gettimeofday() in
+	  let start = Sys.time() (* Upstream: Unix.gettimeofday() *) in
 	  let result = m_p_verify_list n pp eval_fs c1p xx1 zz1 in
-	  let finish = Unix.gettimeofday() in
+	  let finish = Sys.time() (* Upstream: Unix.gettimeofday() *) in
 	  let _ = !info_print_level < 1 || (report0 " done\n"; true) in
 	    start, finish, result
 	else
 	  let _ = !info_print_level < 1 || (report0 "Formal verification... "; true) in
-	  let start = Unix.gettimeofday() in
+	  let start = Sys.time() (* Upstream: Unix.gettimeofday() *) in
 	  let result = m_verify_list n pp eval_fs c1 xx1 zz1 in
-	  let finish = Unix.gettimeofday() in
+	  let finish = Sys.time() (* Upstream: Unix.gettimeofday() *) in
 	  let _ = !info_print_level < 1 || (report0 " done\n"; true) in
 	    start, finish, result in
 	normalize_result norm_flag v1 imp_th1 domain_sub_th result,
@@ -634,7 +634,7 @@ let normalize_disj_result norm_flag fun_tms v1 imp_th1 domain_sub_th pass_thm =
 
 
 let verify_disj_ineq0 params0 norm_flag pp ineq_tm var_names (lo_tm, hi_tm) rewrite_thms =
-  let total_start = Unix.gettimeofday() in
+  let total_start = Sys.time() (* Upstream: Unix.gettimeofday() *) in
   let imp_th1 = mk_standard_ineq rewrite_thms ineq_tm in
   let ineq_tms = striplist dest_disj ((lhand o concl) imp_th1) in
     if length ineq_tms = 1 then
@@ -692,16 +692,16 @@ let verify_disj_ineq0 params0 norm_flag pp ineq_tm var_names (lo_tm, hi_tm) rewr
 	  let _ = !info_print_level < 1 || (report0 " done\n"; true) in
 
 	  let _ = !info_print_level < 1 || (report0 "Formal verification... "; true) in
-	  let start = Unix.gettimeofday() in
+	  let start = Sys.time() (* Upstream: Unix.gettimeofday() *) in
 	  let result = m_p_verify_disj_raw0 n pp eval_fs_list c1p xx1 zz1 in
-	  let finish = Unix.gettimeofday() in
+	  let finish = Sys.time() (* Upstream: Unix.gettimeofday() *) in
 	  let _ = !info_print_level < 1 || (report0 " done\n"; true) in
 	    start, finish, result
 	else
 	  let _ = !info_print_level < 1 || (report0 "Formal verification... "; true) in
-	  let start = Unix.gettimeofday() in
+	  let start = Sys.time() (* Upstream: Unix.gettimeofday() *) in
 	  let result = m_verify_disj_raw0 n pp eval_fs_list c1 xx1 zz1 in
-	  let finish = Unix.gettimeofday() in
+	  let finish = Sys.time() (* Upstream: Unix.gettimeofday() *) in
 	  let _ = !info_print_level < 1 || (report0 " done\n"; true) in
 	    start, finish, result in
 	normalize_disj_result norm_flag fun_tms v1 imp_th1 domain_sub_th result,

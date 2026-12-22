@@ -200,7 +200,7 @@ type flyspeck_example =
   ineq_tm : term;
 };;
 
-let examples = Hashtbl.create 20;;
+let examples : (string, flyspeck_example) Hashtbl.t = Hashtbl.create 20;;
 let add_example ex =
   Hashtbl.add examples ex.id ex;;
 

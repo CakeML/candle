@@ -1137,7 +1137,8 @@ let (round_outward_float: int -> float -> Num.num) =
   if (f=0.0) then (num 0) else
   begin
     let b = float_fabs f in
-    let sign = if (f >= 0.0) then I else minus_num in
+    (* Upstream: if (f >= 0.0); Candle's >= orders floats by bit pattern. *)
+    let sign = if Float.compare f 0.0 >= 0 then I else minus_num in
     let (x,n) = frexp b in
     let u = int_of_float( ceil (ldexp x bprec)) in
     sign ((num u)*/ ((num 2) **/ (num (n - bprec))))
@@ -1150,7 +1151,8 @@ let (round_inward_float: int -> float -> Num.num) =
     (* avoid overflow on 30 bit integers *)
     let bprec = if (bprec > 25) then 25 else bprec in
     let b = float_fabs f in
-    let sign = if (f >= 0.0) then I else minus_num in
+    (* Upstream: if (f >= 0.0); Candle's >= orders floats by bit pattern. *)
+    let sign = if Float.compare f 0.0 >= 0 then I else minus_num in
     let (x,n) = frexp b in
     let u = int_of_float( floor (ldexp x bprec)) in
     sign ((num u)*/ ((num 2) **/ (num (n - bprec))))
