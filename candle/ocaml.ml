@@ -930,6 +930,88 @@ module Candle = struct
       lex (elements s1) (elements s2)
     let equal s1 s2 = compare s1 s2 = 0
   end
+
+  (* lib.ml's func over CakeML's Map. Ordered by the reverse of compare, so
+     that foldrWithKey visits keys in increasing order. The empty function is
+     always Empty; otherwise equal functions may differ under =. *)
+  module Func = struct
+    type ('a, 'b) func = Empty | Func of ('a, 'b) Cake.Map.map
+
+    let _make m = if Cake.Map.null m then Empty else Func m
+
+    let undefined = Empty
+    let is_undefined f = match f with Empty -> true | Func _ -> false
+
+    let mapf f t = match t with Empty -> Empty | Func m -> Func (Cake.Map.map f m)
+
+    let foldl f a t =
+      match t with
+      | Empty -> a
+      | Func m -> Cake.Map.foldrWithKey (fun x y a -> f a x y) a m
+    let foldr f t a =
+      match t with
+      | Empty -> a
+      | Func m -> List.fold_left (fun a (x, y) -> f x y a) a (Cake.Map.toAscList m)
+
+    let graph f = foldr (fun x y a -> (x, y) :: a) f []
+    let dom f = foldr (fun x y a -> x :: a) f []
+    (* The values, sorted without duplicates, as lib.ml's setify gives. *)
+    let ran f =
+      let rec uniq l =
+        match l with
+        | x :: (y :: _ as t) -> if compare x y = 0 then uniq t else x :: uniq t
+        | _ -> l in
+      uniq (List.sort compare (foldl (fun a x y -> y :: a) [] f))
+
+    let applyd f d x =
+      match f with
+      | Empty -> d x
+      | Func m -> (match Cake.Map.lookup m x with Some y -> y | None -> d x)
+    let apply f = applyd f (fun x -> failwith "apply")
+    let tryapplyd f a d = applyd f (fun x -> d) a
+    let defined f x = match f with Empty -> false | Func m -> Cake.Map.member x m
+
+    let undefine x t =
+      match t with
+      | Func m when Cake.Map.member x m -> _make (Cake.Map.delete m x)
+      | _ -> t
+
+    let (|->) x y t =
+      match t with
+      | Empty -> Func (Cake.Map.singleton (fun a b -> Candle.int_to_ordering compare b a) x y)
+      | Func m -> Func (Cake.Map.insert m x y)
+
+    (* Folds the smaller map into the larger; op takes t1's value first. *)
+    let combine op z t1 t2 =
+      match t1, t2 with
+      | Empty, _ -> t2
+      | _, Empty -> t1
+      | Func m1, Func m2 ->
+          let into left_first m x y =
+            match Cake.Map.lookup m x with
+            | None -> Cake.Map.insert m x y
+            | Some y' ->
+                let v = if left_first then op y y' else op y' y in
+                if z v then Cake.Map.delete m x else Cake.Map.insert m x v in
+          if Cake.Map.size m2 <= Cake.Map.size m1
+          then _make (Cake.Map.foldrWithKey (fun x y m -> into false m x y) m1 m2)
+          else _make (Cake.Map.foldrWithKey (fun x y m -> into true m x y) m2 m1)
+
+    let (|=>) x y = (x |-> y) undefined
+
+    (* The least key; the exception stops the fold there. *)
+    exception Func_chosen
+    let choose t =
+      match t with
+      | Empty -> failwith "choose: completely undefined function"
+      | Func m ->
+          let r = ref None in
+          (try Cake.Map.foldrWithKey (fun x y () -> r := Some (x, y); raise Func_chosen) () m
+           with Func_chosen -> ());
+          (match !r with
+           | Some xy -> xy
+           | None -> failwith "choose: completely undefined function")
+  end
 end;;
 
 module Candle = struct

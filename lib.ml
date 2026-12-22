@@ -542,6 +542,9 @@ let decreasing f x y = compare (f x) (f y) > 0;;
 (* Idea due to Diego Olivier Fernandez Pons (OCaml list, 2003/11/10).        *)
 (* ------------------------------------------------------------------------- *)
 
+(* Upstream: no module. Use this one where functions are compared or used as
+   keys; the default, Func below, is faster but not canonical. *)
+module Func_canonical = struct
 type ('a,'b)func =
    Empty
  | Leaf of int * ('a*'b)list
@@ -793,6 +796,11 @@ let rec choose t =
     Empty -> failwith "choose: completely undefined function"
   | Leaf(h,l) -> hd l
   | Branch(b,p,t1,t2) -> choose t1;;
+end;;
+
+module Func = Candle.Func;;
+
+include Func;;
 
 (* ------------------------------------------------------------------------- *)
 (* Install a trivial printer for the general polymorphic case.               *)

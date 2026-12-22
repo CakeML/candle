@@ -2,6 +2,14 @@
 (* Nonlinear universal reals procedure using SOS decomposition.              *)
 (* ========================================================================= *)
 
+(* Upstream: no module. A polynomial is a function whose keys, the monomials,
+   are functions too, so equal monomials must have equal encodings: this file
+   needs Func_canonical, not the default Func. The module keeps the open from
+   affecting files loaded later; opening Func again at the end instead would
+   overwrite user definitions of names such as graph and dom. *)
+module Sos = struct
+open Func_canonical;;
+
 prioritize_real();;
 
 let debugging = ref false;;
@@ -353,10 +361,7 @@ let print_monomial m = Format.print_string(string_of_monomial m);;
 
 let print_poly m = Format.print_string(string_of_poly m);;
 
-#install_printer print_vector;;
-#install_printer print_matrix;;
-#install_printer print_monomial;;
-#install_printer print_poly;;
+(* Upstream: the #install_printer directives are here. *)
 
 (* ------------------------------------------------------------------------- *)
 (* Conversion from HOL term.                                                 *)
@@ -1636,6 +1641,15 @@ let PURE_SOS_TAC =
   REPEAT tac THEN NO_TAC;;
 
 let PURE_SOS tm = prove(tm,PURE_SOS_TAC);;
+
+end;;
+
+include Sos;;
+
+#install_printer print_vector;;
+#install_printer print_matrix;;
+#install_printer print_monomial;;
+#install_printer print_poly;;
 
 (* ------------------------------------------------------------------------- *)
 (* Examples.                                                                 *)
