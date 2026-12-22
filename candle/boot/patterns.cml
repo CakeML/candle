@@ -191,10 +191,25 @@ structure CandlePatterns = struct
         case dest_alias v of Some (pp,ns) =>
           grabPairs (Inr (Inr ns)::Inl Po_alias::Inr (Inl pp)::Inl oper::acc) rest
         | None => grabPairs (Inr (Inl v)::Inl oper::acc) rest));
-  fun ptree_Pattern pt = bind (ptree_PPattern pt) (fn pp => case pp of
+  (* The variables a pattern binds. *)
+  fun ppat_vars pp = case pp of
+      Pp_any => []
+    | Pp_var v => [v]
+    | Pp_lit _ => []
+    | Pp_con _ ps => List.concat (List.map ppat_vars ps)
+    | Pp_record _ ns => ns
+    | Pp_prod ps => List.concat (List.map ppat_vars ps)
+    | Pp_or p q => ppat_vars p @ ppat_vars q
+    | Pp_tannot p _ => ppat_vars p
+    | Pp_alias p ns => ns @ ppat_vars p
+    | Pp_as p n => n :: ppat_vars p
+    | Pp_ref p => ppat_vars p;
+  fun ptree_Pattern pt = bind (ptree_PPattern pt) (fn pp =>
+    bind (mapM (not_keyword (case pt of Lf (_,l) => l | Nd (_,l) _ => l)) (ppat_vars pp)) (fn _ =>
+    case pp of
       Pp_record id fs => Inr [Inl (id,fs)]
     | _ => choice (fmap (List.map (fn p => Inr p)) (ppat_to_pat pp))
-             (fn _ => Inl (unknown_loc,"Record patterns may only appear at the top level")));
+             (fn _ => Inl (unknown_loc,"Record patterns may only appear at the top level"))));
   fun ptree_Patterns pt = case pt of Lf (_,l) => Inl (l,"Expected pattern list non-terminal")
     | Nd (n,l) args => if n <> Inl NPatterns then Inl (l,"Expected pattern list non-terminal")
       else case args of [p] => fmap (fn ps => [ps]) (ptree_Pattern p)

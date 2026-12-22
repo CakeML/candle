@@ -319,13 +319,15 @@ module Format = struct
 
   (* The formatter for stdout; its margin is Pretty.margin. *)
   let std_formatter = Formatter (Pretty_imp.empty (), Text_io.print, Pretty.margin);;
+  (* The formatter for stderr, with OCaml's default margin of 78. *)
+  let err_formatter = Formatter (Pretty_imp.empty (), Text_io.print_err, ref 78);;
 
-  (* std_formatter writes what it holds whenever no box is open, since Candle's
-     REPL does not flush it after each phrase as OCaml's toplevel does. Text
-     inside a box waits for the box to close, so the box is laid out whole.
-     Other formatters write only when flushed. *)
+  (* std_formatter and err_formatter write what they hold whenever no box is
+     open, since Candle's REPL does not flush them after each phrase or at
+     exit. Text inside a box waits for the box to close, so the box is laid out
+     whole. Other formatters write only when flushed. *)
   let _settle (Formatter (Pretty_imp.St qs, _, _) as fmt) =
-    if fmt == std_formatter then
+    if fmt == std_formatter || fmt == err_formatter then
       (match !qs with [_] -> pp_print_flush fmt () | _ -> ())
     else ();;
 
@@ -386,13 +388,33 @@ module Format = struct
   let open_vbox i = pp_open_vbox std_formatter i;;
   let open_hvbox i = pp_open_hvbox std_formatter i;;
   let close_box () = pp_close_box std_formatter ();;
+
+  (* As in Printf below; @ is a pretty-printing indication here, which formats
+     do not support, so _printf_at is deliberately not a string. *)
+  let _printf_std = std_formatter;;
+  let _printf_err = err_formatter;;
+  let _printf_put fmt s = pp_print_string fmt s;;
+  let _printf_flush fmt = pp_print_flush fmt ();;
+  let _printf_at = ();;
+  let _printf_concat ss = Cake.String.concat ss;;
 end;;
 
-(* Targets of candle/boot's lowering of Printf.printf, Printf.eprintf,
-   Printf.sprintf and Format.printf applied to a literal format: each
-   conversion becomes a string, padded to its width if it has one, written in
-   order by the function for the destination. Candle's text output is
-   unbuffered, so %! with Printf does nothing. *)
+(* printf, eprintf, fprintf and sprintf are keywords, which candle/boot lowers
+   when they are applied to a literal format. The code it produces uses the
+   names below from the module that the printf function is taken from, so
+   Printf and Format must define the same ones. *)
+module Printf = struct
+  let _printf_std = Text_io.stdOut
+  let _printf_err = Text_io.stdErr
+  let _printf_put oc s = Text_io.output oc s
+  (* Candle's channels are unbuffered. *)
+  let _printf_flush oc = ()
+  let _printf_at = "@"
+  let _printf_concat ss = Cake.String.concat ss
+end;;
+
+(* The conversions of a printf format, as candle/boot lowers it: each becomes a
+   string, padded to its width if it has one. *)
 module Candle = struct
   include Candle
   let printf_int n = string_of_int n
@@ -408,12 +430,4 @@ module Candle = struct
     if String.length s > 0 && String.get s 0 = '-' then
       "-" ^ printf_fill w s '0' ^ String.sub s 1 (String.length s - 1)
     else printf_fill w s '0' ^ s
-  let printf_out s = Text_io.print s
-  let printf_err s = Text_io.print_err s
-  let printf_stdout = Text_io.stdOut
-  let printf_stderr = Text_io.stdErr
-  let format_out s = Format.print_string s
-  let format_flush () = Format.print_flush ()
-  let format_std = Format.std_formatter
-  let sprintf_concat ss = Cake.String.concat ss
 end;;

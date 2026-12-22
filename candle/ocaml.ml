@@ -188,6 +188,7 @@ let open_in_bin = open_in;;
 let open_out name = Text_io.openOut name;;
 
 let stdout = Text_io.stdOut;;
+let stderr = Text_io.stdErr;;
 
 let output_char oc c = Text_io.output1 oc c;;
 
