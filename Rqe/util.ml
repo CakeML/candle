@@ -12,7 +12,8 @@ let string_of_char c = String.make 1 c;;
 (* ---------------------------------------------------------------------- *)
 
 
-let gensort = sort (<);;
+let gensort : (string * hol_type) list -> (string * hol_type) list =
+  sort (<);;
 let suppress = ref ([]:string list);;
 suppress := ["==>";"?";"!";"/\\";"\\/";",";"~";"APPEND";"CONS";"HD";"LAST";
   "NIL";"=";"real_lt";"real_gt";"real_le";"real_ge";"BIT0";"BIT1";"NUMERAL";

@@ -114,8 +114,8 @@ let def_array = Array.init maximum (fun i ->
                                       let basic = def_basic_array.(i) in
                                       let th1 = AP_THM basic n_var_num in
                                         TRANS th1 (BETA (rand (concl th1))));;
-let def_table = Hashtbl.create maximum;;
-let def_basic_table = Hashtbl.create maximum;;
+let def_table : (string, thm) Hashtbl.t = Hashtbl.create maximum;;
+let def_basic_table : (string, thm) Hashtbl.t = Hashtbl.create maximum;;
 
 for i = 0 to maximum - 1 do
   let _ = Hashtbl.add def_table names_array.(i) def_array.(i) in
@@ -170,7 +170,7 @@ let B0_EXPLICIT = prove(mk_eq(mk_comb(b0_const, n_var_num),
 
 (* mk_table *)
 
-let mk_table = Hashtbl.create maximum;;
+let mk_table : (num, term) Hashtbl.t = Hashtbl.create maximum;;
 
 for i = 0 to maximum - 1 do
   Hashtbl.add mk_table (Num.num_of_int i) const_array.(i)
@@ -212,7 +212,7 @@ let mk_small_numeral_array =
     else mk_comb (num_const, mk_num n);;
 
 (* dest_table *)
-let dest_table_num = Hashtbl.create maximum;;
+let dest_table_num : (string, num) Hashtbl.t = Hashtbl.create maximum;;
 
 for i = 0 to maximum - 1 do
   Hashtbl.add dest_table_num names_array.(i) (Num.num_of_int i)
@@ -326,7 +326,7 @@ let suc_th i =
     prove(mk_eq(lhs, rhs), proof);;
 
 let th_suc_array = Array.init maximum suc_th;;
-let th_suc_table = Hashtbl.create maximum;;
+let th_suc_table : (string, thm) Hashtbl.t = Hashtbl.create maximum;;
 
 for i = 0 to maximum - 1 do
   Hashtbl.add th_suc_table names_array.(i) th_suc_array.(i)
@@ -378,7 +378,7 @@ let eq_0_i i =
 
 let th_eq0_array = Array.init maximum (fun i -> if (i = 0) then EQ_0_0 else eq_0_i i);;
 
-let th_eq0_table = Hashtbl.create maximum;;
+let th_eq0_table : (string, thm) Hashtbl.t = Hashtbl.create maximum;;
 
 for i = 0 to maximum - 1 do
   Hashtbl.add th_eq0_table names_array.(i) th_eq0_array.(i)
@@ -443,7 +443,7 @@ let pre_th i =
 
 let th_pre_array = Array.init maximum (fun i -> if i = 0 then REFL `_0` else pre_th i);;
 
-let th_pre_table = Hashtbl.create maximum;;
+let th_pre_table : (string, thm) Hashtbl.t = Hashtbl.create maximum;;
 
 for i = 0 to maximum - 1 do
   Hashtbl.add th_pre_table names_array.(i) th_pre_array.(i)
@@ -492,7 +492,7 @@ let NUM_PRE_HASH_CONV tm =
 (**************************************)
 (* GT0_CONV *)
 
-let gt0_table = Hashtbl.create maximum;;
+let gt0_table : (string, thm) Hashtbl.t = Hashtbl.create maximum;;
 
 let GT0_NUM = (REWRITE_RULE[GSYM num_def] o prove)(`0 < NUMERAL n <=> _0 < n`, REWRITE_TAC[NUMERAL]);;
 
@@ -577,7 +577,7 @@ let gen_next_eq_thm =
   TRANS (TRANS th1 th0) th;;
 
 
-let th_eq_table = Hashtbl.create (maximum * maximum);;
+let th_eq_table : (string, thm) Hashtbl.t = Hashtbl.create (maximum * maximum);;
 
 
 for i = 0 to maximum - 1 do
@@ -673,7 +673,7 @@ let gen_0_lt_bi i =
     else
       (PURE_REWRITE_RULE[NUMERAL] o prove)(mk_eq(lt_tm, `0 < n`), REWRITE_TAC[B0_EXPLICIT] THEN ARITH_TAC);;
 
-let th_lt0_table = Hashtbl.create maximum;;
+let th_lt0_table : (string, thm) Hashtbl.t = Hashtbl.create maximum;;
 for i = 0 to maximum - 1 do
   let th = gen_0_lt_bi i in
   let name = names_array.(i) in
@@ -704,7 +704,7 @@ let gen_next_lt_thm th =
   let th1 = SYM (MK_COMB ((AP_TERM lt_op_num suc_m), suc_n)) in
     TRANS (TRANS th1 th0) th;;
 
-let th_lt_table = Hashtbl.create (maximum * maximum);;
+let th_lt_table : (string, thm) Hashtbl.t = Hashtbl.create (maximum * maximum);;
 
 for i = 0 to maximum - 1 do
   let th = ref (gen_bi_lt_bj 0 i) in
@@ -747,7 +747,7 @@ let gen_bi_le_0 i =
     else
       (PURE_REWRITE_RULE[NUMERAL] o prove)(mk_eq(lt_tm, `n <= 0`), REWRITE_TAC[B0_EXPLICIT] THEN ARITH_TAC);;
 
-let th_le0_table = Hashtbl.create maximum;;
+let th_le0_table : (string, thm) Hashtbl.t = Hashtbl.create maximum;;
 for i = 0 to maximum - 1 do
   let th = gen_bi_le_0 i in
   let name = names_array.(i) in
@@ -778,7 +778,7 @@ let gen_next_le_thm th =
   let th1 = SYM (MK_COMB ((AP_TERM le_op_num suc_m), suc_n)) in
     TRANS (TRANS th1 th0) th;;
   
-let th_le_table = Hashtbl.create (maximum * maximum);;
+let th_le_table : (string, thm) Hashtbl.t = Hashtbl.create (maximum * maximum);;
 
 for i = 0 to maximum - 1 do
   let th = ref (gen_bi_le_bj 0 i) in
@@ -964,7 +964,7 @@ for i = 0 to maximum - 1 do
   done;
 done;;
 
-let th_add_table = Hashtbl.create (maximum * maximum);;
+let th_add_table : (string, thm * bool) Hashtbl.t = Hashtbl.create (maximum * maximum);;
 
 for i = 0 to maximum - 1 do
   for j = 0 to maximum - 1 do
@@ -975,7 +975,7 @@ for i = 0 to maximum - 1 do
   done;
 done;;
 
-let th_cadd_table = Hashtbl.create (maximum * maximum);;
+let th_cadd_table : (string, thm * bool) Hashtbl.t = Hashtbl.create (maximum * maximum);;
 
 for i = 0 to maximum - 1 do
   for j = 0 to maximum - 1 do
@@ -1139,7 +1139,7 @@ for i = 1 to maximum - 1 do
     done;
 done;;
 
-let mul_table = Hashtbl.create (maximum * maximum);;
+let mul_table : (string, thm) Hashtbl.t = Hashtbl.create (maximum * maximum);;
 for i = 1 to maximum - 1 do
   for j = 1 to maximum - 1 do
     Hashtbl.add mul_table (names_array.(i) ^ names_array.(j)) mul_array.(i * maximum + j)
@@ -1204,7 +1204,7 @@ let gen_mul_thm i j =
       let th4 = TRANS th_add (AP_TERM b_low th3) in
         TRANS th2 th4;;
 
-let gen_mul_table = Hashtbl.create (maximum * maximum);;
+let gen_mul_table : (string, thm) Hashtbl.t = Hashtbl.create (maximum * maximum);;
 
 for i = 1 to maximum - 1 do
   for j = 1 to maximum - 1 do
@@ -1253,8 +1253,8 @@ let mul1_left_th th =
       let th_rhs = INST[larg, m_var_num; rarg, n_var_num] MULT_AC' in
         TRANS th_lhs (TRANS th (AP_TERM btm th_rhs));;
 
-let mul1_right_th_table = Hashtbl.create (maximum * maximum);;
-let mul1_left_th_table = Hashtbl.create (maximum * maximum);;
+let mul1_right_th_table : (string, bool * thm) Hashtbl.t = Hashtbl.create (maximum * maximum);;
+let mul1_left_th_table : (string, bool * thm) Hashtbl.t = Hashtbl.create (maximum * maximum);;
 
 for i = 1 to maximum - 1 do
   for j = 1 to maximum - 1 do
@@ -1486,7 +1486,7 @@ let next_odd_th th =
   let th2 = INST[b_tm, n_var_num] (if flag then ODD_SUC_F else ODD_SUC_T) in
     EQ_MP (SYM (TRANS th1 th2)) th;;
 
-let even_thm_table = Hashtbl.create maximum;;
+let even_thm_table : (string, thm) Hashtbl.t = Hashtbl.create maximum;;
 
 Hashtbl.add even_thm_table names_array.(0) EVEN_B0;;
 
@@ -1495,7 +1495,7 @@ for i = 1 to maximum - 1 do
     Hashtbl.add even_thm_table names_array.(i) th0
 done;;
 
-let odd_thm_table = Hashtbl.create maximum;;
+let odd_thm_table : (string, thm) Hashtbl.t = Hashtbl.create maximum;;
 Hashtbl.add odd_thm_table names_array.(0) ODD_B0;;
 
 for i = 1 to maximum - 1 do

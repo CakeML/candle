@@ -351,7 +351,11 @@ let new_factor_order2 t1 t2 =
 
 let rec mon_sz tm =
   if is_var tm then
-    num (Hashtbl.hash tm)
+    (* Upstream: num (Hashtbl.hash tm)
+       Candle has no polymorphic hash: a variable is ranked by a hash of its
+       name and type. *)
+    let (s,ty) = dest_var tm in
+    num (String.hash (s ^ ":" ^ string_of_type ty))
   else
   try let (a,b) = dest_binop `( *. )` tm in
     (mon_sz a) */ (mon_sz b)

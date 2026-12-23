@@ -57,12 +57,20 @@ structure CandleNames = struct
       Lf (_,l) => Inl (l,"Expected operator-name non-terminal")
     | Nd (n,l) args => if n <> Inl NOperatorName then Inl (l,"Expected operator-name non-terminal")
         else case args of [arg] => ptree_Op arg | _ => Inl (l,"Impossible: nOperatorName");
-  fun ptree_ValueName pt = case pt of Lf (_,l) => Inl (l,"Expected value-name non-terminal")
+  (* The printf functions are keywords: applied to a literal format they are
+     lowered (expression_support.cml), and a program cannot define them. *)
+  val printf_names = ["printf","eprintf","fprintf","sprintf"];
+  fun not_keyword l nm = if List.member nm printf_names then
+      Inl (l,nm ^ " is a keyword and cannot be defined") else Inr nm;
+  (* A value name where it is used; ptree_ValueName is one being defined. *)
+  fun ptree_UsedValueName pt = case pt of Lf (_,l) => Inl (l,"Expected value-name non-terminal")
     | Nd (n,l) args => if n <> Inl NValueName then Inl (l,"Expected value-name non-terminal")
         else case args of [arg] => ident arg
           | [lp,opn,rp] => bind (expect_tok lp LparT) (fn _ =>
               bind (expect_tok rp RparT) (fn _ => ptree_OperatorName opn))
           | _ => Inl (l,"Impossible: nValueName");
+  fun ptree_ValueName pt = bind (ptree_UsedValueName pt)
+    (not_keyword (case pt of Lf (_,l) => l | Nd (_,l) _ => l));
   fun ptree_ModulePath pt = case pt of Lf (_,l) => Inl (l,"Expected module-path non-terminal")
     | Nd (n,l) args => if n <> Inl NModulePath then Inl (l,"Expected module-path non-terminal")
         else case args of [arg] => fmap (fn x => [x]) (ptree_ModuleName arg)
@@ -78,7 +86,7 @@ structure CandleNames = struct
               bind (ptree_ModulePath path) (fn vp => fmap (fn vn => vp @ [vn]) (conv arg)))
           | _ => Inl (l,impossible);
   fun ptree_ValuePath pt = qualified NValuePath "Expected value-path non-terminal"
-    "Impossible: nValuePath" ptree_ValueName pt;
+    "Impossible: nValuePath" ptree_UsedValueName pt;
   fun ptree_TypeConstr pt = qualified NTypeConstr "Expected typeconstr non-terminal"
     "Impossible: nTypeConstr" ptree_TypeConstrName pt;
   fun ptree_Constr pt = case pt of Lf (_,l) => Inl (l,"Expected constr non-terminal")

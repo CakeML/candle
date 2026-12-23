@@ -48,7 +48,7 @@ let grob_var vars tm =
   let res = map (fun i -> if i = tm then 1 else 0) vars in
   if exists (fun x -> x <> 0) res then [num 1,res] else failwith "grob_var";;
 
-let grob_const =
+let grob_const : term list -> term -> (num * int list) list =
   let cx_tm = `Cx` in
   fun vars tm ->
     try let l,r = dest_comb tm in
@@ -80,7 +80,8 @@ let morder_gt m1 m2 = morder_lt m2 m1;;
 (* Arithmetic on canonical polynomials.                                      *)
 (* ------------------------------------------------------------------------- *)
 
-let grob_neg = map (fun (c,m) -> (minus_num c,m));;
+let grob_neg : (num * int list) list -> (num * int list) list =
+  map (fun (c,m) -> (minus_num c,m));;
 
 let rec grob_add l1 l2 =
   match (l1,l2) with

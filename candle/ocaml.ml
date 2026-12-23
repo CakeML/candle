@@ -21,6 +21,8 @@ let (||) x y = x || y;;
 let log x = Cake.Double.ln x;;
 let exp x = Cake.Double.exp x;;
 let sqrt x = Cake.Double.sqrt x;;
+let infinity = 1.0 /. 0.0;;
+let nan = 0.0 /. 0.0;;
 let abs_float x = Cake.Double.abs x;;
 
 (* negint and negfloat come from repl_glue.cml: Candle syntax cannot
@@ -188,6 +190,7 @@ let open_in_bin = open_in;;
 let open_out name = Text_io.openOut name;;
 
 let stdout = Text_io.stdOut;;
+let stderr = Text_io.stdErr;;
 
 let output_char oc c = Text_io.output1 oc c;;
 
@@ -268,6 +271,9 @@ let float_of_int x = Cake.Double.fromInt x
 let float x = float_of_int x
 let int_of_float x = Cake.Double.toInt x
 let floor x = Cake.Double.floor x
+(* ceil x = -(floor (-x)) holds exactly in IEEE arithmetic, with -0., the
+   infinities and nan. *)
+let ceil x = ~-. (floor (~-. x))
 
 (* General helpers. May be moved. *)
 module Candle = struct
@@ -423,6 +429,39 @@ end;;
 
 let frexp f = Float.frexp f;;
 
+(* As OCaml's ldexp: x *. 2^n, rounded once, except that n is not reduced to
+   32 bits as OCaml's call to C's ldexp does, as Candle's int does not wrap.
+   A finite nonzero x is m *. 2^e
+   with 0.5 <= |m| < 1 (frexp), so the result is m *. 2^k, k = e + n. For
+   -1074 <= k <= 1023, 2^k is a double (normal from -1022, subnormal below)
+   and one product rounds it. Above 1023 the product with 2^1023 is exact and
+   a second factor gives 2^k or overflows; below -1074 the result is less
+   than half the least subnormal and rounds to a zero of m's sign. A nan
+   comes back with its payload and the quiet bit (bit 51) set, as from C's
+   ldexp. *)
+let ldexp x n =
+  let w64 i = Cake.Word64.fromInt i in
+  let two_pow k =
+    Cake.Double.fromWord
+      (if k >= ~-1022 then Cake.Word64.(<<) (w64 (k + 1023)) (w64 52)
+       else Cake.Word64.(<<) (w64 1) (w64 (k + 1074))) in
+  let biased = Cake.Word64.toInt
+    (Cake.Word64.andb (Cake.Word64.(>>) (Cake.Double.toWord x) (w64 52))
+       (w64 2047)) in
+  if biased = 2047 then
+    if Cake.Double.(=) x x then x
+    else Cake.Double.fromWord
+      (Cake.Word64.orb (Cake.Double.toWord x)
+         (Cake.Word64.(<<) (w64 1) (w64 51)))
+  else if Cake.Double.(=) x (Cake.Double.fromInt 0) then x
+  else
+    let (m, e) = frexp x in
+    let k = e + n in
+    if k > 1023 then
+      m *. two_pow 1023 *. two_pow (if k > 2046 then 1023 else k - 1023)
+    else if k < ~-1074 then m *. Cake.Double.fromInt 0
+    else m *. two_pow k;;
+
 type float = Float.float;;
 
 module List = struct
@@ -473,6 +512,7 @@ module List = struct
   let mem a set = Cake.List.member a set
   let rev xs = Cake.List.rev xs
   let concat xss = Cake.List.concat xss
+  let flatten xss = Cake.List.concat xss
   let rev_append l1 l2 =
     let rec aux acc l =
       match l with
@@ -501,6 +541,8 @@ module Char = struct
     with Chr -> raise (Invalid_argument "Char.chr")
 end;;
 
+let int_of_char c = Char.code c;;
+
 module String = struct
   let make n c =
     if n < 0 then raise (Invalid_argument "Bytes.create")
@@ -513,6 +555,9 @@ module String = struct
   let compare x y = Candle.ordering_to_int Cake.String.compare x y
   let escaped s = Cake.String.escape_str s
   let concat sep ss = Cake.String.concatWith sep ss
+  let split_on_char c s = Cake.String.fields (fun d -> d = c) s
+  (* Not Cake.String.translate, which applies f to the last character first. *)
+  let map f s = Cake.String.implode (Cake.List.map f (Cake.String.explode s))
   let uppercase_ascii s =
     let up c = let n = Cake.Char.ord c in
       if n >= 97 && n <= 122 then Cake.Char.chr (n - 32) else c in
@@ -891,6 +936,88 @@ module Candle = struct
         | x :: r1, y :: r2 -> let c = cmp x y in if c <> 0 then c else lex r1 r2 in
       lex (elements s1) (elements s2)
     let equal s1 s2 = compare s1 s2 = 0
+  end
+
+  (* lib.ml's func over CakeML's Map. Ordered by the reverse of compare, so
+     that foldrWithKey visits keys in increasing order. The empty function is
+     always Empty; otherwise equal functions may differ under =. *)
+  module Func = struct
+    type ('a, 'b) func = Empty | Func of ('a, 'b) Cake.Map.map
+
+    let _make m = if Cake.Map.null m then Empty else Func m
+
+    let undefined = Empty
+    let is_undefined f = match f with Empty -> true | Func _ -> false
+
+    let mapf f t = match t with Empty -> Empty | Func m -> Func (Cake.Map.map f m)
+
+    let foldl f a t =
+      match t with
+      | Empty -> a
+      | Func m -> Cake.Map.foldrWithKey (fun x y a -> f a x y) a m
+    let foldr f t a =
+      match t with
+      | Empty -> a
+      | Func m -> List.fold_left (fun a (x, y) -> f x y a) a (Cake.Map.toAscList m)
+
+    let graph f = foldr (fun x y a -> (x, y) :: a) f []
+    let dom f = foldr (fun x y a -> x :: a) f []
+    (* The values, sorted without duplicates, as lib.ml's setify gives. *)
+    let ran f =
+      let rec uniq l =
+        match l with
+        | x :: (y :: _ as t) -> if compare x y = 0 then uniq t else x :: uniq t
+        | _ -> l in
+      uniq (List.sort compare (foldl (fun a x y -> y :: a) [] f))
+
+    let applyd f d x =
+      match f with
+      | Empty -> d x
+      | Func m -> (match Cake.Map.lookup m x with Some y -> y | None -> d x)
+    let apply f = applyd f (fun x -> failwith "apply")
+    let tryapplyd f a d = applyd f (fun x -> d) a
+    let defined f x = match f with Empty -> false | Func m -> Cake.Map.member x m
+
+    let undefine x t =
+      match t with
+      | Func m when Cake.Map.member x m -> _make (Cake.Map.delete m x)
+      | _ -> t
+
+    let (|->) x y t =
+      match t with
+      | Empty -> Func (Cake.Map.singleton (fun a b -> Candle.int_to_ordering compare b a) x y)
+      | Func m -> Func (Cake.Map.insert m x y)
+
+    (* Folds the smaller map into the larger; op takes t1's value first. *)
+    let combine op z t1 t2 =
+      match t1, t2 with
+      | Empty, _ -> t2
+      | _, Empty -> t1
+      | Func m1, Func m2 ->
+          let into left_first m x y =
+            match Cake.Map.lookup m x with
+            | None -> Cake.Map.insert m x y
+            | Some y' ->
+                let v = if left_first then op y y' else op y' y in
+                if z v then Cake.Map.delete m x else Cake.Map.insert m x v in
+          if Cake.Map.size m2 <= Cake.Map.size m1
+          then _make (Cake.Map.foldrWithKey (fun x y m -> into false m x y) m1 m2)
+          else _make (Cake.Map.foldrWithKey (fun x y m -> into true m x y) m2 m1)
+
+    let (|=>) x y = (x |-> y) undefined
+
+    (* The least key; the exception stops the fold there. *)
+    exception Func_chosen
+    let choose t =
+      match t with
+      | Empty -> failwith "choose: completely undefined function"
+      | Func m ->
+          let r = ref None in
+          (try Cake.Map.foldrWithKey (fun x y () -> r := Some (x, y); raise Func_chosen) () m
+           with Func_chosen -> ());
+          (match !r with
+           | Some xy -> xy
+           | None -> failwith "choose: completely undefined function")
   end
 end;;
 

@@ -61,11 +61,11 @@ let n_of_p_cos x pp cond =
     try_i 0;;
 
 let mk_cos_upper pp =
-  let n = n_of_p_cos (2.0 *. atan 1.0) pp (fun i -> i land 1 = 0) in
+  let n = n_of_p_cos 1.5707963267948966 (* Upstream: (2.0 *. atan 1.0) *) pp (fun i -> i land 1 = 0) in
     cos_tables (pp + 1) n;;
 
 let mk_cos_lower pp =
-  let n = n_of_p_cos (2.0 *. atan 1.0) pp (fun i -> i land 1 = 1) in
+  let n = n_of_p_cos 1.5707963267948966 (* Upstream: (2.0 *. atan 1.0) *) pp (fun i -> i land 1 = 1) in
     cos_tables (pp + 1) n;;
 
 let cos_high_raw =
@@ -212,8 +212,11 @@ let get_i =
       let x = float_of_ifloat f in
       let k0 = -int_of_float (x /. f_2_pi) in
       let y = x +. float_of_int k0 *. f_2_pi in
-	if y < -.f_pi then k0 + 1
-	else if y > f_pi then k0 - 1 
+	(* Upstream: if y < -.f_pi then k0 + 1
+	             else if y > f_pi then k0 - 1
+	   Candle's < and > order floats by bit pattern. *)
+	if Float.compare y (-.f_pi) < 0 then k0 + 1
+	else if Float.compare y f_pi > 0 then k0 - 1
 	else k0;;
 
 let reduction_zero a b = a, b;;

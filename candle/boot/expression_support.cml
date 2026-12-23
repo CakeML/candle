@@ -32,26 +32,25 @@ structure CandleExpressionSupport = struct
   fun build_list_exp xs = List.foldr (fn t => fn e =>
       Ast.Con (Some (Ast.Short "::")) [t,e]) (Ast.Con (Some (Ast.Short "[]")) []) xs;
   (* A literal printf format: Inl text, or Inr (conversion, precision,
-     (left, zero, width)) for %d %i %s %b %a %! and %f/%.Nf. %d %i %s %b %f
-     and %.Nf may have a literal width and flag - (left-justify, needs a
-     width) or flag 0 (pad with zeros after the sign; with a width, not on %s
-     or %b), as OCaml accepts them; width 0 is no width. None for any other
-     directive, and for @ in a Format format (a pretty-printing
-     indication). *)
-  fun format_items at_special cs txt acc =
+     (left, zero, width)) for %d %i %s %b %a %!, %f/%.Nf and a plain @.
+     %d %i %s %b %f and %.Nf may have a literal width and flag - (left-justify,
+     needs a width) or flag 0 (pad with zeros after the sign; with a width, not
+     on %s or %b), as OCaml accepts them; width 0 is no width. None for any
+     other directive. *)
+  fun format_items cs txt acc =
     let fun push () = if txt = [] then acc else Inl (String.implode (List.rev txt))::acc
         fun digits cs = List.split (fn c => not (Char.isDigit c)) cs
         fun num ds = Option.getOpt (Int.fromNatString (String.implode ds)) 0
     in case cs of
         [] => Some (List.rev (push ()))
-      | #"%" :: #"%" :: r => format_items at_special r (#"%"::txt) acc
+      | #"%" :: #"%" :: r => format_items r (#"%"::txt) acc
       | #"%"::rest =>
           let val (fl,r1) = List.split (fn c => c <> #"-" andalso c <> #"0") rest
               val (wd,r2) = digits r1
               val left = List.member #"-" fl
               val zero = List.member #"0" fl
               val pad = (left,zero,num wd)
-              fun item c p r = format_items at_special r [] (Inr (c,p,pad)::push ())
+              fun item c p r = format_items r [] (Inr (c,p,pad)::push ())
           in if left andalso (zero orelse wd = []) then None else
             case r2 of
               #"."::r => (case digits r of
@@ -66,41 +65,55 @@ structure CandleExpressionSupport = struct
                 else None
             | [] => None
           end
-      | #"@"::rest => if at_special then None
-          else format_items at_special rest (#"@"::txt) acc
-      | c::rest => format_items at_special rest (c::txt) acc
+      | #"@"::rest => format_items rest [] (Inr (#"@",0,(False,False,0))::push ())
+      | c::rest => format_items rest (c::txt) acc
     end;
-  (* printf with a literal format, which OCaml types from the format: a
-     function of the conversions' arguments that writes, or for sprintf
-     returns, the pieces in order (targets in candle/pretty.ml). *)
-  fun lower_printf m f fmt =
-    let fun cnd s = Ast.Ident (Ast.Long "Candle" (Ast.Short s))
-        fun app g x = Ast.App Ast.Opapp [g,x]
-        val unit = Ast.Con None []
-        val dest = if m = "Printf" andalso f = "printf" then Some ("printf_out","printf_stdout",False)
-          else if m = "Printf" andalso f = "eprintf" then Some ("printf_err","printf_stderr",False)
-          else if m = "Printf" andalso f = "sprintf" then Some ("","",False)
-          else if m = "Format" andalso f = "printf" then Some ("format_out","format_std",True)
-          else None
-    in case dest of None => None | Some (out,target,is_format) =>
-      case format_items is_format (String.explode fmt) [] [] of None => None
-      | Some items =>
-        let fun var i = " pf" ^ Int.toString i
-            (* Each item as (string expression or effect, arguments used). *)
+  fun id_map f id = case id of Ast.Long mn vn => Ast.Long mn (id_map f vn)
+    | Ast.Short nm => Ast.Short (f nm);
+  (* The printf function f, written id, applied to the literal format fmt,
+     and before it to the destination dst if f is fprintf. OCaml types it from
+     the format: a function of the conversions' arguments that writes, or for
+     sprintf returns, the pieces in order.
+     Where it writes is up to the module: Printf and Format (candle/pretty.ml)
+     define the same names _printf_*, reached here by the path in id, so a
+     bare printf means that of the module opened or included last. *)
+  fun lower_printf id f dst fmt = case format_items (String.explode fmt) [] [] of
+      None => None
+    | Some items =>
+        let fun cnd s = Ast.Ident (Ast.Long "Candle" (Ast.Short s))
+            fun hidden s = Ast.Ident (id_map (fn _ => "_printf_" ^ s) id)
+            fun local_var s = Ast.Ident (Ast.Short s)
+            fun app g x = Ast.App Ast.Opapp [g,x]
+            val unit = Ast.Con None []
+            val to_string = (f = "sprintf")
+            (* What a %a printer takes first: for the output functions, the
+               destination. Naming that of fprintf with a let runs it once, but
+               makes a partial application expansive, so an identifier is used
+               as it is. *)
+            val (target,bind) = case dst of
+                Some (Ast.Ident x) => (Ast.Ident x, fn e => e)
+              | Some d => (local_var " d", fn e => Ast.Let (Some " d") d e)
+              | None => (if to_string then unit
+                  else hidden (if f = "eprintf" then "err" else "std"), fn e => e)
+            fun var i = " pf" ^ Int.toString i
+            (* Each item as Inl a string or Inr an action (for sprintf, a %a's
+               string), and the number of arguments used. *)
             fun pieces items i = case items of
                 [] => ([],i)
               | Inl t::r => let val (ps,j) = pieces r i
                   in (Inl (Ast.Lit (Ast.Strlit t))::ps,j) end
               | Inr (c,p,(left,zero,w))::r =>
-                  let val v = Ast.Ident (Ast.Short (var i)) in
+                  let val v = local_var (var i) in
                   if c = #"a" then
                     let val (ps,j) = pieces r (i + 2)
-                        val x = Ast.Ident (Ast.Short (var (i + 1)))
-                    in (Inr (fn tgt => app (app v tgt) x)::ps,j) end
+                    in (Inr (app (app v target) (local_var (var (i + 1))))::ps,j) end
                   else if c = #"!" then
-                    let val (ps,j) = pieces r i in
-                    (if is_format then Inr (fn _ => app (cnd "format_flush") unit)::ps
-                     else ps,j) end
+                    let val (ps,j) = pieces r i
+                    in (if to_string then ps else Inr (app (hidden "flush") target)::ps,j) end
+                  else if c = #"@" then
+                    (* A string in Printf. Not one in Format, where @ is a
+                       pretty-printing indication, so a type error there. *)
+                    let val (ps,j) = pieces r i in (Inl (hidden "at")::ps,j) end
                   else
                     let val (ps,j) = pieces r (i + 1)
                         val s = if c = #"s" then v
@@ -117,24 +130,38 @@ structure CandleExpressionSupport = struct
             val (ps,n) = pieces items 0
             (* The pieces are evaluated in format order, as OCaml does. *)
             fun piece i = " ps" ^ Int.toString i
-            val body = if f = "sprintf" then
+            val body = if to_string then
                 List.foldri (fn i => fn p => fn rest => Ast.Let (Some (piece i))
-                    (case p of Inl s => s | Inr g => g unit) rest)
-                  (app (cnd "sprintf_concat") (build_list_exp
-                    (List.genlist (fn i => Ast.Ident (Ast.Short (piece i))) (List.length ps))))
+                    (case p of Inl s => s | Inr s => s) rest)
+                  (app (hidden "concat") (build_list_exp
+                    (List.genlist (fn i => local_var (piece i)) (List.length ps))))
                   ps
-              else List.foldr (fn p => fn rest => Ast.Let None (case p of
-                    Inl s => app (cnd out) s | Inr g => g (cnd target)) rest) unit ps
-        in Some (List.foldr (fn i => fn b => Ast.Fun (var i) b) body (List.genlist id n)) end
-    end;
-  fun build_funapp f xs = List.foldl (fn b => fn a => case (a,b) of
+              else
+                (* put is bound even if no piece uses it: it checks the module
+                   and the type of the destination. *)
+                Ast.Let (Some " put") (app (hidden "put") target)
+                  (List.foldr (fn p => fn rest => Ast.Mat
+                      (case p of Inl s => app (local_var " put") s | Inr e => e)
+                      [(Ast.Pcon None [],rest)]) unit ps)
+            val func = List.foldr (fn i => fn b => Ast.Fun (var i) b) body (List.genlist (fn i => i) n)
+        in Some (bind func) end;
+  (* The name of the printf function an identifier ends in. *)
+  fun printf_name id = case id of Ast.Long _ r => printf_name r
+    | Ast.Short f => if List.member f printf_names then f else "";
+  fun build_funapp f xs = List.foldl (fn b => fn a =>
+    let val plain = Ast.App Ast.Opapp [a,b] in case (a,b) of
       (Ast.Ident (Ast.Short "raise"),_) => Ast.Raise b
-    | (Ast.Ident (Ast.Long m (Ast.Short g)),Ast.Lit (Ast.Strlit s)) =>
-        Option.getOpt (lower_printf m g s) (Ast.App Ast.Opapp [a,b])
-    | _ => Ast.App Ast.Opapp [a,b]) f xs;
+    | (Ast.Ident id,Ast.Lit (Ast.Strlit s)) =>
+        let val nm = printf_name id in
+          if nm = "" orelse nm = "fprintf" then plain
+          else Option.getOpt (lower_printf id nm None s) plain
+        end
+    | (Ast.App Ast.Opapp [Ast.Ident id,dst],Ast.Lit (Ast.Strlit s)) =>
+        if printf_name id = "fprintf"
+        then Option.getOpt (lower_printf id "fprintf" (Some dst) s) plain
+        else plain
+    | _ => plain end) f xs;
   fun mk_record_update_name field cons = "{record_update(" ^ cons ^ "." ^ field ^ ")}";
-  fun id_map f id = case id of Ast.Long mn vn => Ast.Long mn (id_map f vn)
-    | Ast.Short nm => Ast.Short (f nm);
   fun build_record_upd cons b pair = case pair of (f,x) =>
     Ast.App Ast.Opapp [Ast.App Ast.Opapp
       [Ast.Ident (id_map (mk_record_update_name f) cons),b],x];

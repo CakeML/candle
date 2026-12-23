@@ -17,7 +17,7 @@ needs "Formal_ineqs/arith/float_theory.hl";;
 needs "Formal_ineqs/arith/interval_arith.hl";;
 needs "Formal_ineqs/misc/misc_vars.hl";;
 
-needs "Formal_ineqs/tests/log.hl";;
+(* Upstream: needs "Formal_ineqs/tests/log.hl";; *)
 
 (* FLOOR_DIV_DIV *)
 needs "Library/floor.ml";;
@@ -265,7 +265,7 @@ let make_lo_thm i =
             ARITH_TAC);;
 
 let lo_thm_array = Array.init Arith_num.arith_base make_lo_thm;;
-let lo_thm_table = Hashtbl.create Arith_num.arith_base;;
+let lo_thm_table : (term, thm) Hashtbl.t = Hashtbl.create Arith_num.arith_base;;
 
 for i = 0 to Arith_num.arith_base - 1 do
   Hashtbl.add lo_thm_table Arith_num.const_array.(i) lo_thm_array.(i);
@@ -281,7 +281,7 @@ let make_lo_thm2 i =
                           ARITH_TAC);;
 
 let lo_thm2_array = Array.init Arith_num.arith_base make_lo_thm2;;
-let lo_thm2_table = Hashtbl.create Arith_num.arith_base;;
+let lo_thm2_table : (term, thm) Hashtbl.t = Hashtbl.create Arith_num.arith_base;;
 
 for i = 0 to Arith_num.arith_base - 1 do
   Hashtbl.add lo_thm2_table Arith_num.const_array.(i) lo_thm2_array.(i);
@@ -298,7 +298,7 @@ let make_hi_thm i =
                              ARITH_TAC);;
 
 let hi_thm_array = Array.init Arith_num.arith_base make_hi_thm;;
-let hi_thm_table = Hashtbl.create Arith_num.arith_base;;
+let hi_thm_table : (term, thm) Hashtbl.t = Hashtbl.create Arith_num.arith_base;;
 
 for i = 0 to Arith_num.arith_base - 1 do
   Hashtbl.add hi_thm_table Arith_num.const_array.(i) hi_thm_array.(i);
@@ -2403,6 +2403,8 @@ end;; (* Float_ops module *)
 
 let init_logs () =
   if !Arith_options.float_log then
+    failwith "float_log: not supported on Candle";;
+    (* Upstream:
     begin
       Log.open_log "mul_lo";
       Log.open_log "mul_hi";
@@ -2412,7 +2414,7 @@ let init_logs () =
       Log.open_log "add_hi";
       Log.open_log "sub_lo";
       Log.open_log "sub_hi"
-    end;;
+    end;; *)
 
 let float_to_log_string tm =
   let s, n_tm, e_tm = dest_float tm in
@@ -2424,7 +2426,8 @@ let log_binop name pp tm1 tm2 =
   let str1 = float_to_log_string tm1 and
       str2 = float_to_log_string tm2 in
   let str = string_of_int pp ^ ":" ^ str1 ^ ";" ^ str2 in
-    Log.append_to_log name str;;
+    (* Upstream: Log.append_to_log name str;; *)
+    failwith "float_log: not supported on Candle";;
     
 (* Counters for collecting stats *)
 let lt0_c = ref 0 and
@@ -2459,13 +2462,13 @@ let my_add h key v =
     ();
   Hashtbl.add h key v;;
   
-let mul_table = Hashtbl.create cache_size and
-    div_table = Hashtbl.create cache_size and
-    add_table = Hashtbl.create cache_size and
-    sub_table = Hashtbl.create cache_size and
-    sqrt_table = Hashtbl.create cache_size and
-    le_table = Hashtbl.create cache_size and
-    max_table = Hashtbl.create cache_size;;
+let mul_table : (string, thm) Hashtbl.t = Hashtbl.create cache_size and
+    div_table : (string, thm) Hashtbl.t = Hashtbl.create cache_size and
+    add_table : (string, thm) Hashtbl.t = Hashtbl.create cache_size and
+    sub_table : (string, thm) Hashtbl.t = Hashtbl.create cache_size and
+    sqrt_table : (string, thm) Hashtbl.t = Hashtbl.create cache_size and
+    le_table : (string, thm) Hashtbl.t = Hashtbl.create cache_size and
+    max_table : (string, thm) Hashtbl.t = Hashtbl.create cache_size;;
 
 let reset_cache () =
   Hashtbl.clear mul_table;

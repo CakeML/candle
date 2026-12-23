@@ -246,7 +246,8 @@ let transform_result x z r =
   (* sub_domain *)
   (* Verifies if interval [x',z'] SUBSET interval [x,z] *)
   let sub_domain (x',z') (x,z) =
-    let le a b = itlist2 (fun a b c -> c && (a <= b)) a b true in
+    (* Upstream: (a <= b); Candle's <= orders floats by bit pattern. *)
+    let le a b = itlist2 (fun a b c -> c && Float.compare a b <= 0) a b true in
       le x x' && le z' z in
 
   (* transform_pass_mono *)

@@ -57,7 +57,8 @@ let get_sing_dirs =
     else failwith "get_dirs: bad signs";;
 
 
-let aitvars,aitdiff,aitnorm,aitmat = ref [],ref TRUTH,ref TRUTH,ref TRUTH;;
+let aitvars,aitdiff,aitnorm,aitmat =
+  ref ([]: term list),ref TRUTH,ref TRUTH,ref TRUTH;;
 (*
 let vars,diff_thm,normal_thm,mat_thm = !aitvars,!aitdiff,!tnorm,!tmat
 let vars,diff_thm,normal_thm,mat_thm = vars, pdiff_thm, normal_thm, mat_thm''
@@ -131,7 +132,10 @@ reset_timers()
 *)
 
 
-let tvars,tsgns,tdivs,tdiff,tnorm,tcont,tmat,tex = ref [],ref [],ref [], ref TRUTH,ref TRUTH, ref (fun x y -> x), ref TRUTH,  ref [];;
+let tvars,tsgns,tdivs,tdiff,tnorm,tcont,tmat,tex =
+  ref ([]: term list),ref ([]: thm list),ref ([]: thm list), ref TRUTH,
+  ref TRUTH, ref ((fun x y -> x): thm -> (term * thm) list -> thm),
+  ref TRUTH, ref ([]: (term * thm) list);;
 (*
 let vars,sgns,div_thms,pdiff_thm,normal_thm,cont,mat_thm,ex_thms = !tvars,!tsgns,!tdivs,!tdiff,!tnorm,!tcont,!tmat,!tex
 DEDMATRIX vars sgns div_thms pdiff_thm normal_thm cont mat_thm ex_thms

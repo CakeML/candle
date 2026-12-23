@@ -118,7 +118,7 @@ let n_of_p_cos x pp cond =
 (* Makes the table of cosine coefficients assuming the interval [-pi/2, pi/2] *)
 (* TODO: restrict cos to [-pi/4, pi/4] *)
 let mk_cos_upper pp =
-  let n = n_of_p_cos (2.0 *. atan 1.0) pp (fun i -> i land 1 = 0) in
+  let n = n_of_p_cos 1.5707963267948966 (* Upstream: (2.0 *. atan 1.0) *) pp (fun i -> i land 1 = 0) in
   let bound_th0, css = mk_cos_bound_tables cos_poly_upper_bound (pp + 1) n in
   let cs1, cs2 = pair_of_list css in
   let RULE2 = UNDISCH_ALL o REWRITE_RULE[GSYM IMP_IMP] o SPEC_ALL in
@@ -128,7 +128,7 @@ let mk_cos_upper pp =
 (* Makes the table of cosine coefficients assuming the interval [-pi/2, pi/2] *)
 (* TODO: restrict cos to [-pi/4, pi/4] *)
 let mk_cos_lower pp =
-  let n = n_of_p_cos (2.0 *. atan 1.0) pp (fun i -> i land 1 = 1) in
+  let n = n_of_p_cos 1.5707963267948966 (* Upstream: (2.0 *. atan 1.0) *) pp (fun i -> i land 1 = 1) in
   let bound_th0, css = mk_cos_bound_tables cos_poly_lower_bound (pp + 1) n in
   let cs1, cs2 = pair_of_list css in
   let RULE2 = UNDISCH_ALL o REWRITE_RULE[GSYM IMP_IMP] o SPEC_ALL in

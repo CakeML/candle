@@ -889,7 +889,7 @@ let num_cases = prove(`!P. P 0 /\ (!n. P (SUC n)) ==> (!m. P m)`,
 let option_cases = option_INDUCT;;
 
 
-let cases_table = Hashtbl.create 10;;
+let cases_table : (string, thm) Hashtbl.t = Hashtbl.create 10;;
 Hashtbl.add cases_table "bool" bool_cases;;
 Hashtbl.add cases_table "list" list_cases;;
 Hashtbl.add cases_table "prod" pair_cases;;
@@ -904,7 +904,7 @@ let pair_elim = pair_INDUCT;;
 let num_elim = num_INDUCTION;;
 let option_elim = option_INDUCT;;
 
-let elim_table = Hashtbl.create 10;;
+let elim_table : (string, thm) Hashtbl.t = Hashtbl.create 10;;
 Hashtbl.add elim_table "bool" bool_elim;;
 Hashtbl.add elim_table "list" list_elim;;
 Hashtbl.add elim_table "prod" pair_elim;;

@@ -12,8 +12,8 @@ needs "Multivariate/realanalysis.ml";;
 (* Main load.                                                                *)
 (* ------------------------------------------------------------------------- *)
 
-load_path := (Filename.concat (!hol_dir) "Formal_ineqs") ::
-             (!load_path);;
+(* Upstream: load_path := (Filename.concat (!hol_dir) "Formal_ineqs") ::
+                           (!load_path);;                                    *)
 
 loadt "Formal_ineqs/verifier/m_verifier_main.hl";;
 

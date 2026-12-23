@@ -91,7 +91,7 @@ let iter_rhs = new_definition
 (* The replacement of "..." is done specially, since it also adds a "then".  *)
 (* ------------------------------------------------------------------------- *)
 
-let mizarate_term =
+let mizarate_term : goal -> preterm -> term =
   let atm = `antecedent`
   and ttm = `thesis`
   and ctm = `contradiction` in
@@ -239,7 +239,7 @@ let (MIZAR_CONCLUSION_TAC:thm_tactic) =
 (* Transitivity chain stuff; store a list of useful transitivity theorems.   *)
 (* ------------------------------------------------------------------------- *)
 
-let mizar_transitivity_net = ref empty_net;;
+let mizar_transitivity_net = ref (empty_net: (thm -> thm) net);;
 
 let add_mizar_transitivity_theorem th =
   let pat = fst(dest_imp(snd(strip_forall(concl th)))) in
@@ -449,7 +449,7 @@ let MIZAR_SUPPOSE_REF lfs =
 (* Terminate a case split.                                                   *)
 (* ------------------------------------------------------------------------- *)
 
-let MIZAR_RAW_ENDCASE_TAC =
+let MIZAR_RAW_ENDCASE_TAC : tactic =
   let pth = ITAUT `F ==> p`
   and p = `p:bool` in
   fun (asl,w) ->
