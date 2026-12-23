@@ -50,6 +50,7 @@ module Big_int = struct
     else if n > 0 then (q - 1,r + n) else (q + 1,r - n)
   let div_big_int m n = fst (quomod_big_int m n)
   let mod_big_int m n = snd (quomod_big_int m n)
+  let gcd_big_int m n = abs (Cake.Int.gcd m n)
   let power_int_positive_int m n =
     if n < 0 then invalid_arg "power_int_positive_int" else
     let rec pow b e =
