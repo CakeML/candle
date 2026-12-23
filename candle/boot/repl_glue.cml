@@ -223,7 +223,8 @@ fun isFile fname =
 
 (* ------------------------------------------------------------------------- *
  * Lexer for enough parts of the language to keep track on whether semi-colons
- * appear on the top-level or not.
+ * appear on the top-level or not, to find the load directives, and to tell
+ * whether the input ends inside a token.
  * ------------------------------------------------------------------------- *)
 
 structure Lexer = struct
@@ -234,16 +235,9 @@ structure Lexer = struct
     | D_need
     | D_use;
 
-  fun string_of_directive d =
-    case d of
-      D_load => "load"
-    | D_loadt => "loadt"
-    | D_need => "need"
-    | D_use => "use";
-
   datatype token =
       T_begin | T_end | T_struct | T_sig | T_semis | T_newline
-    | T_use | T_needs | T_loads | T_loadt (* converted into directives *)
+    | T_use | T_needs | T_loads | T_loadt (* the load directives, reserved *)
     | T_other string
     | T_symb string
     | T_comment string
@@ -252,6 +246,7 @@ structure Lexer = struct
     | T_char string
     | T_number string
     | T_spaces string
+    | T_unfinished string (* the input ended inside this kind of token *)
     | T_done (* pseudo-token after loading a file *);
 
   fun string_of_token unquote tok =
@@ -277,6 +272,7 @@ structure Lexer = struct
     | T_loads => "loads"
     | T_loadt => "loadt"
     | T_needs => "needs"
+    | T_unfinished _ => "(* shouldn't happen *)"
     | T_done => "(* shouldn't happen *)";
 
   fun directive_of_token t =
@@ -294,7 +290,7 @@ structure Lexer = struct
       ("end",    T_end),
       ("struct", T_struct),
       ("sig",    T_sig),
-      (* top-level directives *)
+      (* The load directives, reserved: see misplaced_load. *)
       ("#use",   T_use),
       ("needs",  T_needs),
       ("loads",  T_loads),
@@ -370,7 +366,7 @@ structure Lexer = struct
                      (scan_while [c] is_int_char)
         fun scan_quote () =
           case scan_while [] (not o quoteSym) of
-            None => None
+            None => Some (T_unfinished "quotation")
           | Some str =>
               (nextChar ();
                Some (T_quote str))
@@ -395,8 +391,9 @@ structure Lexer = struct
             nom []
           end
         fun scan_strlit () =
-          Option.map (fn s => T_string s)
-                     (scan_escaped #"\"")
+          case scan_escaped #"\"" of
+            None => Some (T_unfinished "string")
+          | Some s => Some (T_string s)
         (* This code will intentionally let through some bad tokens (it
            doesn't check whether escape sequences are well formed), but those
            will get stuck in the real lexer. *)
@@ -407,8 +404,9 @@ structure Lexer = struct
              escapes: in '\\' and '\'' the second character must not end
              the literal. *)
             Some #"\\" =>
-              Option.map (fn s => T_char s)
-                         (scan_escaped #"'")
+              (case scan_escaped #"'" of
+                 None => Some (T_unfinished "character literal")
+               | Some s => Some (T_char s))
           | Some c =>
               (* A single tick, start of a type variable, but followed by
                  space *)
@@ -442,7 +440,7 @@ structure Lexer = struct
                  Some #"*" =>
                    (nextChar ();
                     case scan_comment () of
-                      None => Some (T_symb "(*")
+                      None => Some (T_unfinished "comment")
                     | Some str => Some (T_comment str))
                | _ => Some (T_symb "("))
           (* Attempt to scan char literal or type variable *)
@@ -532,7 +530,9 @@ structure Cakeml = struct
       | Some c =>
           (lookahead := None;
            Some c);
-    (* Load files from disk and keep track on what has been loaded.
+    (* Load files from disk. loadedFiles holds the files that have been loaded
+       or are being loaded, which needs skips; a file whose load fails is
+       removed.
      *)
     val loadedFiles = (Ref [] : string list ref);
     fun loadMsg s = print ("- Loading " ^ s ^ "\n");
@@ -631,6 +631,9 @@ structure Cakeml = struct
     fun next_nonspace () =
       case next_token () of
         Some (Lexer.T_spaces _) => next_nonspace ()
+      | Some Lexer.T_newline =>
+          ((if !userInput then (print (!prompt); prompt := !prompt2) else ());
+           next_nonspace ())
       | res => res;
     (* OCaml's #install_printer and #remove_printer. Candle has no table of
        printers: it prints a value of type t with the function pp_t in
@@ -647,15 +650,38 @@ structure Cakeml = struct
                               (case !stack of f::_ => f | [] => "the input") ^ "\n")
           else ()
       | _ => ();
-    fun skip_phrase () =
+    (* Skips the rest of a phrase, level blocks deep in it. *)
+    fun skip_phrase level =
       case next_token () of
         None => ()
-      | Some Lexer.T_semis => ()
+      | Some Lexer.T_semis => if level = 0 then () else skip_phrase level
+      | Some Lexer.T_begin => skip_phrase (level + 1)
+      | Some Lexer.T_struct => skip_phrase (level + 1)
+      | Some Lexer.T_sig => skip_phrase (level + 1)
+      | Some Lexer.T_end => skip_phrase (if level = 0 then 0 else level - 1)
       | Some Lexer.T_done => Buffer.push_front input_buffer Lexer.T_done
-      | Some _ => skip_phrase ();
+      | Some (Lexer.T_unfinished s) =>
+          Buffer.push_front input_buffer (Lexer.T_unfinished s)
+      | Some _ => skip_phrase level;
+    (* Abandons the input, which ended too early. *)
+    fun ended_early what =
+      (print ("ERROR: " ^ (case !stack of f::_ => f | [] => "the input") ^
+              " ends " ^ what ^ "\n");
+       raise Repl_error);
+    (* The load directives are reserved: each must be a top-level phrase of its
+       own. Abandons a phrase that uses one otherwise, level blocks deep in it,
+       and the files being loaded. *)
+    fun misplaced_load level tok =
+      (skip_phrase level;
+       print ("ERROR: " ^ Lexer.string_of_token None tok ^
+              " is reserved: it must be a top-level phrase of its own, such as " ^
+              Lexer.string_of_token None tok ^ " \"file.ml\";;" ^
+              (case !stack of f::_ => " (in " ^ f ^ ")" | [] => "") ^ "\n");
+       raise Repl_error);
     fun scan level =
       ((case next_token () of
          None => None
+       | Some (Lexer.T_unfinished s) => ended_early ("inside a " ^ s)
        (* As in OCaml's #use, the end of a file ends its last phrase. *)
        | Some (Lexer.T_done) =>
            if level = 0 andalso !hasContent then
@@ -663,6 +689,8 @@ structure Cakeml = struct
               prompt := !prompt1;
               hasContent := False;
               Some (Buffer.flush output_buffer))
+           else if 0 < level then
+             ended_early "inside a struct, sig or begin block"
            else
            ((case popLoad () of
                Some (fname, rest) =>
@@ -672,55 +700,42 @@ structure Cakeml = struct
             scan level)
        | Some tok =>
            if level = 0 andalso not (!hasContent) andalso is_printer_directive tok
-           then (warn_printer_directive tok; skip_phrase (); scan level) else
+           then (warn_printer_directive tok; skip_phrase level; scan level) else
            (case Lexer.directive_of_token tok of
               Some dir =>
-                if level = 0 then scan_directive level dir
-                else scan_other level tok
+                if level = 0 andalso not (!hasContent) then
+                  scan_directive level tok dir
+                else misplaced_load level tok
             | None => scan_other level tok))
        handle Interrupt =>
          (print "Compilation interrupted\n";
           raise Repl_error))
-    (* Attempt to use token as part of loading directive if it sits at
-       the top level (i.e. not inside parenthesis). The REPL fails and
-       reports and error unless the token is followed by a string literal
-       and then double semicolons. Ideally we should also check that the
-       token sits at the start of the line, but we don't, so odd things
-       such as this:
-         foo needs "bar.ml";;
-       are OK and will cause the file bar.ml to be loaded and appear
-       directly after 'foo' in the token stream.
-     *)
-    and scan_directive level dir =
-      case next_nonspace () of
-      (* Attempt to convert into directive: *)
-        Some (Lexer.T_string fname) =>
-          (case next_nonspace () of
-           (* OK directive, perform load: *)
-             Some (Lexer.T_semis) =>
-               let val (path, lines) = load dir fname in
-                 if List.null lines then scan level else
-                   (pushLoad path;
-                    userInput := False;
-                    scan_lines lines;
-                    scan level)
-               end
-           (* Malformed *)
-           | _ =>
-               failwith
-                 (String.concat [
-                    "\nREPL error: ",
-                    Lexer.string_of_directive dir,
-                    " \"string\" should be followed by a double",
-                    " semicolon [;;].\n"]))
-      (* Malformed *)
-      | _ =>
-          failwith
-            (String.concat [
-               "\nREPL error: ",
-               Lexer.string_of_directive dir,
-               " should be followed by a \"string literal\" and then a",
-               " double semicolon [;;].\n"])
+    (* Reads the rest of the load directive tok, a string literal and then a
+       double semicolon, and performs it. *)
+    and scan_directive level tok dir =
+      let
+        (* The token that does not fit is put back, so that the rest of the
+           phrase is skipped from there. *)
+        fun malformed next =
+          ((case next of
+              None => ()
+            | Some t => Buffer.push_front input_buffer t);
+           misplaced_load level tok)
+      in
+        case next_nonspace () of
+          Some (Lexer.T_string fname) =>
+            (case next_nonspace () of
+               Some (Lexer.T_semis) =>
+                 let val (path, lines) = load dir fname in
+                   if List.null lines then scan level else
+                     (pushLoad path;
+                      userInput := False;
+                      scan_lines lines;
+                      scan level)
+                 end
+             | next => malformed next)
+        | next => malformed next
+      end
     and scan_other level tok =
       case tok of
       (* A CML block (a comment opened with the CML marker) that arrives
@@ -744,7 +759,8 @@ structure Cakeml = struct
              Lexer.T_begin => scan (level + 1)
            | Lexer.T_struct => scan (level + 1)
            | Lexer.T_sig => scan (level + 1)
-           | Lexer.T_end => scan (level - 1)
+           (* An end that closes nothing is left for the parser to reject. *)
+           | Lexer.T_end => scan (if level = 0 then 0 else level - 1)
            | Lexer.T_semis =>
                if level = 0 then
                  (prompt := !prompt1;
@@ -776,6 +792,7 @@ structure Cakeml = struct
       end;
     fun next () =
       (checkError ();
+       CandleParser.start_phrase ();
        case scan 0 of
          None =>
            (Repl.isEOF := True;
@@ -793,6 +810,13 @@ structure Cakeml = struct
         ((if not (!userInput) then print (!prompt1) else ());
          Buffer.flush input_buffer;
          Buffer.flush output_buffer;
+         (* A phrase that fails to parse, fails to type check or raises an
+            exception declares nothing. *)
+         CandleParser.forget_phrase ();
+         (* The files being loaded did not finish, so needs must not skip
+            them. *)
+         loadedFiles := List.filter (fn f => not (List.member f (!stack)))
+                                    (!loadedFiles);
          clearLoadStack ();
          hasContent := False;
          Repl.nextInput := Inr [];
