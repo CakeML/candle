@@ -136,16 +136,41 @@ let string_of_num n =
       string_of_int n ^ "/" ^ string_of_int d
 ;;
 
-(* The numerator and denominator are converted separately, so the result is
-   not correctly rounded, and is wrong (inf, nan, or a finite value) when
-   either is beyond the range of a double. *)
-let float_of_num n =
-  match n with
-  | Int i -> Cake.Double.fromInt i
-  | Rat r ->
-      let n = Cake.Double.fromInt (Cake.Rat.numerator r) in
-      let d = Cake.Double.fromInt (Cake.Rat.denominator r) in
-      Cake.Double.(/) n d
+(* The double nearest to n, ties to even, as Q.to_float. A negative n that rounds
+   to zero gives -0.; for some of these Q.to_float gives 0. Double.fromInt is
+   exact on integers up to 2^53 in size, and reduces its argument modulo 2^64.
+   So n/d, when n or d is larger, is first rounded to an integer q times a
+   power of two, with q at most 2^53 and the power at least 2^-1074 (the least
+   subnormal). *)
+let float_of_num =
+  let two53 = 9007199254740992 in
+  let rec pow2 k =
+    if k = 0 then 1
+    else let h = pow2 (k / 2) in if k mod 2 = 0 then h * h else 2 * h * h in
+  (* For n > 0, the k with 2^k <= n < 2^(k+1). With p = 2^k, strip n p k is
+     (j, n / 2^j) for the j, a multiple of k, with n / 2^j < p. *)
+  let rec strip n p k =
+    if n < p then (0,n) else
+    let (j,m) = strip n (p * p) (2 * k) in
+    if m < p then (j,m) else (j + k,m / p) in
+  let log2 n = fst (strip n 2 1) in
+  (* n/d for n, d > 0 *)
+  let ratio n d =
+    let scale s = if s >= 0 then (n * pow2 s,d) else (n,d * pow2 (0 - s)) in
+    let s = min (53 - (log2 n - log2 d)) 1074 in
+    let (a,b) = scale s in
+    let (s,(a,b)) = if a < two53 * b then (s,(a,b)) else (s - 1,scale (s - 1)) in
+    let q = a / b and r = a mod b in
+    let q = if 2 * r > b || (2 * r = b && q mod 2 = 1) then q + 1 else q in
+    ldexp (Cake.Double.fromInt q) (0 - s) in
+  let convert n d =
+    if abs n <= two53 && d <= two53
+    then Cake.Double.(/) (Cake.Double.fromInt n) (Cake.Double.fromInt d)
+    else if n < 0 then ~-. (ratio (0 - n) d) else ratio n d in
+  fun n ->
+    match n with
+    | Int i -> convert i 1
+    | Rat r -> convert (Cake.Rat.numerator r) (Cake.Rat.denominator r)
 ;;
 
 (* Reads an integer with CakeML's Int.fromString, which differs from

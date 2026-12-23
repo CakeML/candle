@@ -2,40 +2,46 @@
  * Prelude
  * ------------------------------------------------------------------------- *)
 
-let (==) x y = Cake.Runtime.ptrEq x y;;
-let (!=) x y = not (Cake.Runtime.ptrEq x y);;
+(* OCaml's Stdlib, whose values are also defined at top level: a file that
+   rebinds one of these names can still use it as Stdlib.x. The module is
+   extended below, as its definitions need what comes between them. *)
+module Stdlib = struct
+  let (==) x y = Cake.Runtime.ptrEq x y
+  let (!=) x y = not (Cake.Runtime.ptrEq x y)
 
-let ref x = Ref x;;
+  let ref x = Ref x
 
-exception Division_by_zero;;
+  exception Division_by_zero
 
-let (/) x y = if y = 0 then raise Division_by_zero else Cake.Int.quot x y;;
-let (mod) x y = if y = 0 then raise Division_by_zero else Cake.Int.rem x y;;
-let (-.) x y = Cake.Double.(-) x y;;
-let (+.) x y = Cake.Double.(+) x y;;
-let ( *.) x y = Cake.Double.( * ) x y;;
-let (/.) x y = Cake.Double.(/) x y;;
-let ( ** ) x y = Cake.Double.pow x y;;
-let (||) x y = x || y;;
+  let (/) x y = if y = 0 then raise Division_by_zero else Cake.Int.quot x y
+  let (mod) x y = if y = 0 then raise Division_by_zero else Cake.Int.rem x y
+  let (-.) x y = Cake.Double.(-) x y
+  let (+.) x y = Cake.Double.(+) x y
+  let ( *.) x y = Cake.Double.( * ) x y
+  let (/.) x y = Cake.Double.(/) x y
+  let ( ** ) x y = Cake.Double.pow x y
+  let (||) x y = x || y
 
-let log x = Cake.Double.ln x;;
-let exp x = Cake.Double.exp x;;
-let sqrt x = Cake.Double.sqrt x;;
-let infinity = 1.0 /. 0.0;;
-let nan = 0.0 /. 0.0;;
-let abs_float x = Cake.Double.abs x;;
+  let log x = Cake.Double.ln x
+  let exp x = Cake.Double.exp x
+  let sqrt x = Cake.Double.sqrt x
+  let infinity = 1.0 /. 0.0
+  let nan = 0.0 /. 0.0
+  let abs_float x = Cake.Double.abs x
 
-(* negint and negfloat come from repl_glue.cml: Candle syntax cannot
-   write ~, and CakeML syntax cannot write ~- nor ~-. *)
-let (~-) x = negint x;;
-let (~-.) x = negfloat x;;
+  (* negint and negfloat come from repl_glue.cml: Candle syntax cannot
+     write ~, and CakeML syntax cannot write ~- nor ~-. *)
+  let (~-) x = negint x
+  let (~-.) x = negfloat x
 
-let failwith msg = raise (Failure msg);;
+  let failwith msg = raise (Failure msg)
 
-exception Sys_error of string;;
-exception Invalid_argument of string;;
-exception End_of_file;;
-exception Not_found;;
+  exception Sys_error of string
+  exception Invalid_argument of string
+  exception End_of_file
+  exception Not_found
+end;;
+include Stdlib;;
 
 (* This is the pretty printer for exceptions, and you need to update it
    each time you add an exception definition if you want it to print something
@@ -61,10 +67,52 @@ let pp_exn e =
 
 (* Some conversions in OCaml style: *)
 
-let string_of_int n =
-  if n < 0 then "-" ^ Cake.Int.toString (-n)
-  else Cake.Int.toString n
-;;
+module Stdlib = struct
+  include Stdlib
+
+  let string_of_int n = Cake.Int.int_to_string '-' n
+
+  let string_of_float = Cake.Double.toString
+
+  let string_of_bool b = if b then "true" else "false"
+
+  let int_of_string s = match Cake.Int.fromString s with
+    | Some n -> n
+    | None -> failwith "int_of_string"
+
+  (* Left shifting integers. HOL Light expects these to not be bigints, so I
+     suppose we can just map in and out of word64. *)
+  let (lsl) x y =
+    Cake.Word64.toInt
+      (Cake.Word64.(<<) (Cake.Word64.fromInt x) (Cake.Word64.fromInt y))
+  let (lsr) x y =
+    Cake.Word64.toInt
+      (Cake.Word64.(>>) (Cake.Word64.fromInt x) (Cake.Word64.fromInt y))
+
+  let (land) x y =
+    Cake.Word64.toInt
+      (Cake.Word64.andb (Cake.Word64.fromInt x) (Cake.Word64.fromInt y))
+  let (lor) x y =
+    Cake.Word64.toInt
+      (Cake.Word64.orb (Cake.Word64.fromInt x) (Cake.Word64.fromInt y))
+  let (lxor) x y =
+    Cake.Word64.toInt
+      (Cake.Word64.xorb (Cake.Word64.fromInt x) (Cake.Word64.fromInt y))
+  let lnot x =
+    Cake.Word64.toInt (Cake.Word64.notb (Cake.Word64.fromInt x))
+
+  let abs x = if x < 0 then -x else x
+
+  let ignore x = x; ()
+
+  let (@@) f x = f x
+
+  let incr r = r := !r + 1
+  let decr r = r := !r - 1
+  let succ n = n + 1
+  let pred n = n - 1
+end;;
+include Stdlib;;
 
 let pp_int n = Pretty_printer.token (string_of_int n);;
 
@@ -73,36 +121,6 @@ let pp_rat r =
   let d = Cake.Rat.denominator r in
   Pretty_printer.token (string_of_int n ^ "/" ^ string_of_int d)
 ;;
-
-let string_of_float = Cake.Double.toString;;
-
-let string_of_bool b = if b then "true" else "false";;
-
-let int_of_string s = match Cake.Int.fromString s with
-  | Some n -> n
-  | None -> failwith "int_of_string";;
-
-(* Left shifting integers. HOL Light expects these to not be bigints, so I
-   suppose we can just map in and out of word64. *)
-let (lsl) x y =
-  Cake.Word64.toInt
-    (Cake.Word64.(<<) (Cake.Word64.fromInt x) (Cake.Word64.fromInt y));;
-let (lsr) x y =
-  Cake.Word64.toInt
-    (Cake.Word64.(>>) (Cake.Word64.fromInt x) (Cake.Word64.fromInt y));;
-
-let (land) x y =
-  Cake.Word64.toInt
-    (Cake.Word64.andb (Cake.Word64.fromInt x) (Cake.Word64.fromInt y));;
-let (lor) x y =
-  Cake.Word64.toInt
-    (Cake.Word64.orb (Cake.Word64.fromInt x) (Cake.Word64.fromInt y));;
-let (lxor) x y =
-  Cake.Word64.toInt
-    (Cake.Word64.xorb (Cake.Word64.fromInt x) (Cake.Word64.fromInt y));;
-let lnot x =
-  Cake.Word64.toInt (Cake.Word64.notb (Cake.Word64.fromInt x));;
-
 
 (* TODO Need a better string escaping thing. *)
 let escaped =
@@ -134,17 +152,6 @@ let rec pp_app_list f xs =
         Pretty_printer.tuple [pp_app_list f l; pp_app_list f r]]
 ;;
 
-let abs x = if x < 0 then -x else x;;
-
-let ignore x = x; ();;
-
-let (@@) f x = f x;;
-
-let incr r = r := !r + 1;;
-let decr r = r := !r - 1;;
-let succ n = n + 1;;
-let pred n = n - 1;;
-
 let rec rev_append xs acc =
   match xs with
   | [] -> acc
@@ -167,113 +174,120 @@ let concat_map f =
 
 (* TODO Maybe it would be good to preallocate a single array for all FFI calls *)
 
-let invalid_arg s = raise (Invalid_argument s);;
+module Stdlib = struct
+  include Stdlib
 
-(* An input channel is a stream, the number of bytes the channel has
-   delivered, once in_channel_length has read the rest of the stream that
-   rest with the number of its bytes delivered so far, and whether the
-   channel is closed. Reads take from the rest when there is one, else from
-   the stream; on a closed channel they raise Sys_error, as OCaml's do. *)
-type in_channel =
-  In_channel of Text_io.instream * int ref * (string * int ref) option ref
-                * bool ref;;
+  let invalid_arg s = raise (Invalid_argument s)
 
-let open_in name =
-  try In_channel (Text_io.openIn name, ref 0, ref None, ref false)
-  with Text_io.Bad_file_name ->
-    raise (Sys_error (name ^ ": No such file or directory"))
-;;
+  (* An input channel is a stream, the number of bytes the channel has
+     delivered, once in_channel_length has read the rest of the stream that
+     rest with the number of its bytes delivered so far, and whether the
+     channel is closed. Reads take from the rest when there is one, else from
+     the stream; on a closed channel they raise Sys_error, as OCaml's do. *)
+  type in_channel =
+    In_channel of Text_io.instream * int ref * (string * int ref) option ref
+                  * bool ref
 
-let open_in_bin = open_in;;
+  let open_in name =
+    try In_channel (Text_io.openIn name, ref 0, ref None, ref false)
+    with Text_io.Bad_file_name ->
+      raise (Sys_error (name ^ ": No such file or directory"))
 
-(* Known issue: the output functions raise CakeML's Bad_file_name and InvalidFD where OCaml raises Sys_error or, closing twice, does nothing. *)
-let open_out name = Text_io.openOut name;;
+  let open_in_bin = open_in
 
-let stdout = Text_io.stdOut;;
-let stderr = Text_io.stdErr;;
+  (* Known issue: the output functions raise CakeML's Bad_file_name and InvalidFD where OCaml raises Sys_error or, closing twice, does nothing. *)
+  let open_out name = Text_io.openOut name
 
-let output_char oc c = Text_io.output1 oc c;;
+  let stdout = Text_io.stdOut
+  let stderr = Text_io.stdErr
 
-let output_string oc s = Text_io.output oc s;;
+  let output_char oc c = Text_io.output1 oc c
 
-let close_in (In_channel (s, _, rest, closed)) =
-  if !closed then () else (closed := true; rest := None; Text_io.closeIn s);;
+  let output_string oc s = Text_io.output oc s
 
-let close_out fd = Text_io.closeOut fd;;
+  let print_string s = output_string stdout s
+  let print_endline s = output_string stdout s; output_char stdout '\n'
+  let print_newline () = output_char stdout '\n'
+  let print_int n = output_string stdout (string_of_int n)
 
-let input_char (In_channel (s, count, rest, closed)) =
-  if !closed then raise (Sys_error "Bad file descriptor") else
-  match !rest with
-  | Some (r, used) ->
-      if !used >= Cake.String.size r then raise End_of_file
-      else (let c = Cake.String.sub r !used in
-            used := !used + 1; count := !count + 1; c)
-  | None ->
-      (match Text_io.input1 s with
-       | Some c -> count := !count + 1; c
-       | None -> raise End_of_file)
-;;
+  let int_of_char c = Cake.Char.ord c
 
-(* The next line, without its newline; the last line of the input may have
-   none. *)
-let input_line ic =
-  let rec go acc =
-    match (try Some (input_char ic) with End_of_file -> None) with
-    | None -> if acc = [] then raise End_of_file else acc
-    | Some '\n' -> acc
-    | Some c -> go (c :: acc) in
-  let started = (try Some (input_char ic) with End_of_file -> None) in
-  match started with
-  | None -> raise End_of_file
-  | Some '\n' -> ""
-  | Some c -> Cake.String.implode (Cake.List.rev (go [c]))
-;;
+  let close_in (In_channel (s, _, rest, closed)) =
+    if !closed then () else (closed := true; rest := None; Text_io.closeIn s)
 
-(* The size of the input: the bytes delivered and the rest, which is read
-   from the stream into the channel at the first call. Unlike OCaml's, which
-   asks the file system, this takes time and space in the unread input. *)
-let in_channel_length (In_channel (s, count, rest, closed)) =
-  if !closed then raise (Sys_error "Bad file descriptor") else
-  match !rest with
-  | Some (r, used) -> !count + (Cake.String.size r - !used)
-  | None ->
-      let r = Text_io.inputAll s in
-      rest := Some (r, ref 0);
-      !count + Cake.String.size r
-;;
+  let close_out fd = Text_io.closeOut fd
 
-let really_input_string (In_channel (s, count, rest, closed)) n =
-  if n < 0 then invalid_arg "really_input_string" else
-  if !closed then raise (Sys_error "Bad file descriptor") else
-  match !rest with
-  | Some (r, used) ->
-      let size = Cake.String.size r in
-      if !used + n > size then
-        (count := !count + (size - !used); used := size; raise End_of_file)
-      else (let x = Cake.String.substring r !used n in
-            used := !used + n; count := !count + n; x)
-  | None ->
-      let buf = Cake.Word8_array.array n (Cake.Word8.fromInt 0) in
-      let rec fill off =
-        if off >= n then ()
-        else
-          let k = Text_io.input s buf off (n - off) in
-          if k = 0 then (count := !count + off; raise End_of_file)
-          else fill (off + k) in
-      fill 0;
-      count := !count + n;
-      Cake.Word8_array.substring buf 0 n
-;;
+  let input_char (In_channel (s, count, rest, closed)) =
+    if !closed then raise (Sys_error "Bad file descriptor") else
+    match !rest with
+    | Some (r, used) ->
+        if !used >= Cake.String.size r then raise End_of_file
+        else (let c = Cake.String.sub r !used in
+              used := !used + 1; count := !count + 1; c)
+    | None ->
+        (match Text_io.input1 s with
+         | Some c -> count := !count + 1; c
+         | None -> raise End_of_file)
 
-(* There isn't really a maximal integer since we have bignums. *)
-let max_int = 2305843009213693951  (* 2^61 - 1 *)
-let float_of_int x = Cake.Double.fromInt x
-let float x = float_of_int x
-let int_of_float x = Cake.Double.toInt x
-let floor x = Cake.Double.floor x
-(* ceil x = -(floor (-x)) holds exactly in IEEE arithmetic, with -0., the
-   infinities and nan. *)
-let ceil x = ~-. (floor (~-. x))
+  (* The next line, without its newline; the last line of the input may have
+     none. *)
+  let input_line ic =
+    let rec go acc =
+      match (try Some (input_char ic) with End_of_file -> None) with
+      | None -> if acc = [] then raise End_of_file else acc
+      | Some '\n' -> acc
+      | Some c -> go (c :: acc) in
+    let started = (try Some (input_char ic) with End_of_file -> None) in
+    match started with
+    | None -> raise End_of_file
+    | Some '\n' -> ""
+    | Some c -> Cake.String.implode (Cake.List.rev (go [c]))
+
+  (* The size of the input: the bytes delivered and the rest, which is read
+     from the stream into the channel at the first call. Unlike OCaml's, which
+     asks the file system, this takes time and space in the unread input. *)
+  let in_channel_length (In_channel (s, count, rest, closed)) =
+    if !closed then raise (Sys_error "Bad file descriptor") else
+    match !rest with
+    | Some (r, used) -> !count + (Cake.String.size r - !used)
+    | None ->
+        let r = Text_io.inputAll s in
+        rest := Some (r, ref 0);
+        !count + Cake.String.size r
+
+  let really_input_string (In_channel (s, count, rest, closed)) n =
+    if n < 0 then invalid_arg "really_input_string" else
+    if !closed then raise (Sys_error "Bad file descriptor") else
+    match !rest with
+    | Some (r, used) ->
+        let size = Cake.String.size r in
+        if !used + n > size then
+          (count := !count + (size - !used); used := size; raise End_of_file)
+        else (let x = Cake.String.substring r !used n in
+              used := !used + n; count := !count + n; x)
+    | None ->
+        let buf = Cake.Word8_array.array n (Cake.Word8.fromInt 0) in
+        let rec fill off =
+          if off >= n then ()
+          else
+            let k = Text_io.input s buf off (n - off) in
+            if k = 0 then (count := !count + off; raise End_of_file)
+            else fill (off + k) in
+        fill 0;
+        count := !count + n;
+        Cake.Word8_array.substring buf 0 n
+
+  (* There isn't really a maximal integer since we have bignums. *)
+  let max_int = 2305843009213693951  (* 2^61 - 1 *)
+  let float_of_int x = Cake.Double.fromInt x
+  let float x = float_of_int x
+  let int_of_float x = Cake.Double.toInt x
+  let floor x = Cake.Double.floor x
+  (* ceil x = -(floor (-x)) holds exactly in IEEE arithmetic, with -0., the
+     infinities and nan. *)
+  let ceil x = ~-. (floor (~-. x))
+end;;
+include Stdlib;;
 
 (* General helpers. May be moved. *)
 module Candle = struct
@@ -401,7 +415,7 @@ module Int = struct
   let compare x y =
     if x < y then -1 else if x > y then 1 else 0
   let max x y = if x > y then x else y
-  let to_string x = Cake.Int.toString x
+  let to_string x = Cake.Int.int_to_string '-' x
 end;;
 
 module Float = struct
@@ -427,40 +441,45 @@ module Float = struct
       (Bytes._get_float_le bytes 0, Bytes.get_int64_le bytes 8)
 end;;
 
-let frexp f = Float.frexp f;;
+module Stdlib = struct
+  include Stdlib
 
-(* As OCaml's ldexp: x *. 2^n, rounded once, except that n is not reduced to
-   32 bits as OCaml's call to C's ldexp does, as Candle's int does not wrap.
-   A finite nonzero x is m *. 2^e
-   with 0.5 <= |m| < 1 (frexp), so the result is m *. 2^k, k = e + n. For
-   -1074 <= k <= 1023, 2^k is a double (normal from -1022, subnormal below)
-   and one product rounds it. Above 1023 the product with 2^1023 is exact and
-   a second factor gives 2^k or overflows; below -1074 the result is less
-   than half the least subnormal and rounds to a zero of m's sign. A nan
-   comes back with its payload and the quiet bit (bit 51) set, as from C's
-   ldexp. *)
-let ldexp x n =
-  let w64 i = Cake.Word64.fromInt i in
-  let two_pow k =
-    Cake.Double.fromWord
-      (if k >= ~-1022 then Cake.Word64.(<<) (w64 (k + 1023)) (w64 52)
-       else Cake.Word64.(<<) (w64 1) (w64 (k + 1074))) in
-  let biased = Cake.Word64.toInt
-    (Cake.Word64.andb (Cake.Word64.(>>) (Cake.Double.toWord x) (w64 52))
-       (w64 2047)) in
-  if biased = 2047 then
-    if Cake.Double.(=) x x then x
-    else Cake.Double.fromWord
-      (Cake.Word64.orb (Cake.Double.toWord x)
-         (Cake.Word64.(<<) (w64 1) (w64 51)))
-  else if Cake.Double.(=) x (Cake.Double.fromInt 0) then x
-  else
-    let (m, e) = frexp x in
-    let k = e + n in
-    if k > 1023 then
-      m *. two_pow 1023 *. two_pow (if k > 2046 then 1023 else k - 1023)
-    else if k < ~-1074 then m *. Cake.Double.fromInt 0
-    else m *. two_pow k;;
+  let frexp f = Float.frexp f
+
+  (* As OCaml's ldexp: x *. 2^n, rounded once, except that n is not reduced to
+     32 bits as OCaml's call to C's ldexp does, as Candle's int does not wrap.
+     A finite nonzero x is m *. 2^e
+     with 0.5 <= |m| < 1 (frexp), so the result is m *. 2^k, k = e + n. For
+     -1074 <= k <= 1023, 2^k is a double (normal from -1022, subnormal below)
+     and one product rounds it. Above 1023 the product with 2^1023 is exact and
+     a second factor gives 2^k or overflows; below -1074 the result is less
+     than half the least subnormal and rounds to a zero of m's sign. A nan
+     comes back with its payload and the quiet bit (bit 51) set, as from C's
+     ldexp. *)
+  let ldexp x n =
+    let w64 i = Cake.Word64.fromInt i in
+    let two_pow k =
+      Cake.Double.fromWord
+        (if k >= ~-1022 then Cake.Word64.(<<) (w64 (k + 1023)) (w64 52)
+         else Cake.Word64.(<<) (w64 1) (w64 (k + 1074))) in
+    let biased = Cake.Word64.toInt
+      (Cake.Word64.andb (Cake.Word64.(>>) (Cake.Double.toWord x) (w64 52))
+         (w64 2047)) in
+    if biased = 2047 then
+      if Cake.Double.(=) x x then x
+      else Cake.Double.fromWord
+        (Cake.Word64.orb (Cake.Double.toWord x)
+           (Cake.Word64.(<<) (w64 1) (w64 51)))
+    else if Cake.Double.(=) x (Cake.Double.fromInt 0) then x
+    else
+      let (m, e) = frexp x in
+      let k = e + n in
+      if k > 1023 then
+        m *. two_pow 1023 *. two_pow (if k > 2046 then 1023 else k - 1023)
+      else if k < ~-1074 then m *. Cake.Double.fromInt 0
+      else m *. two_pow k
+end;;
+include Stdlib;;
 
 type float = Float.float;;
 
@@ -540,8 +559,6 @@ module Char = struct
   let chr i = try Cake.Char.chr i
     with Chr -> raise (Invalid_argument "Char.chr")
 end;;
-
-let int_of_char c = Char.code c;;
 
 module String = struct
   let make n c =
@@ -667,10 +684,6 @@ end;;
 module Printexc = struct
   let to_string (e: exn) = "TODO stub (Printexc.to_string)"
 end;;
-
-let print_string s = output_string stdout s;;
-let print_endline s = output_string stdout s; output_char stdout '\n';;
-let print_newline () = output_char stdout '\n';;
 
 (* TODO Move Random module to CakeML basis. *)
 module Random = struct
@@ -804,20 +817,23 @@ module Gc = struct
   let compact () = Cake.Runtime.fullGC ()
 end;;
 
+module Stdlib = struct
+  include Stdlib
 
-
-(* The polymorphic comparisons, from compare, CakeML's primitive comparison.
-   Its order agrees with OCaml's on int, string, char, bool and unit, on
-   tuples, lists and options of these, and on datatypes built from these
-   (without record arguments); hol_type, term and thm qualify. It differs on
-   floats and nums. Each right-hand side uses the integer comparison it
-   replaces. *)
-let (<) x y = compare x y < 0;;
-let (<=) x y = compare x y <= 0;;
-let (>) x y = compare x y > 0;;
-let (>=) x y = compare x y >= 0;;
-let min x y = if x <= y then x else y;;
-let max x y = if x >= y then x else y;;
+  (* The polymorphic comparisons, from compare, CakeML's primitive comparison.
+     Its order agrees with OCaml's on int, string, char, bool and unit, on
+     tuples, lists and options of these, and on datatypes built from these
+     (without record arguments); hol_type, term and thm qualify. It differs on
+     floats and nums. Each right-hand side uses the integer comparison it
+     replaces. *)
+  let (<) x y = compare x y < 0
+  let (<=) x y = compare x y <= 0
+  let (>) x y = compare x y > 0
+  let (>=) x y = compare x y >= 0
+  let min x y = if x <= y then x else y
+  let max x y = if x >= y then x else y
+end;;
+include Stdlib;;
 
 module Candle = struct
   include Candle
@@ -1087,3 +1103,22 @@ module Filename = struct
     attempt 0
 end;;
 
+(* CakeML's own values. They are not included at top level, where they are
+   defined already. *)
+module Stdlib = struct
+  include Stdlib
+
+  let compare x y = compare x y
+  let (=) x y = x = y
+  let (<>) x y = x <> y
+  let not b = not b
+  let (+) x y = x + y
+  let (-) x y = x - y
+  let ( * ) x y = x * y
+  let (^) s t = s ^ t
+  let (@) l m = l @ m
+  let fst p = fst p
+  let snd p = snd p
+  let (!) r = !r
+  let (:=) r x = r := x
+end;;
