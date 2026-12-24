@@ -159,12 +159,12 @@ structure CandleExpressions = struct
             (fn a => fmap (fn b => Ast.Con (Some (Ast.Short "::")) [a,b]) (ptree_Expr NECons y)))
         | _ => err "Impossible: nECons")
       | NECat => binary NECons NECons NECat "Impossible: nECat"
-      | NERel => binary NECat NERel NECat "Impossible: nERel"
+      | NERel => binary NEHolInfix NERel NEHolInfix "Impossible: nERel"
       | NEAnd => binary NERel NERel NEAnd "Impossible: nEAnd"
       | NEOr => binary NEAnd NEAnd NEOr "Impossible: nEOr"
-      | NEHolInfix => binary NEOr NEHolInfix NEOr "Impossible: nEHolInfix"
-      | NEProd => (case args of [e] => ptree_Expr NEHolInfix e
-        | e::rest => bind (ptree_Expr NEHolInfix e) (fn x =>
+      | NEHolInfix => binary NECat NEHolInfix NECat "Impossible: nEHolInfix"
+      | NEProd => (case args of [e] => ptree_Expr NEOr e
+        | e::rest => bind (ptree_Expr NEOr e) (fn x =>
             fmap (fn xs => Ast.Con None (x::xs)) (ptree_ExprCommas rest))
         | _ => err "Impossible: nEProd")
       | NEAssign => (case args of [x,oper,y] => bind (ptree_Op oper) (fn s =>
@@ -309,7 +309,7 @@ structure CandleExpressions = struct
         (fn _ => bind (ptree_Expr NEIf x) (fn e => fmap (fn es => e::es) (ptree_ExprList close xs)))
   and ptree_ExprCommas pts = case pts of [] => Inr []
     | x::xs => choice (bind (expect_tok x CommaT) (fn _ => ptree_ExprCommas xs))
-        (fn _ => bind (ptree_Expr NEHolInfix x) (fn e => fmap (fn es => e::es) (ptree_ExprCommas xs)))
+        (fn _ => bind (ptree_Expr NEOr x) (fn e => fmap (fn es => e::es) (ptree_ExprCommas xs)))
   and ptree_Update pt = case pt of Lf (_,l) => Inl (l,"Expected an update non-terminal")
     | Nd (n,l) args => if n <> Inl NUpdate then Inl (l,"Expected an update non-terminal")
       else bind (field_path args) (fn (path,rest) => case rest of

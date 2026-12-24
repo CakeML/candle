@@ -605,12 +605,16 @@ structure CandleGrammar = struct
   fun rule_NECat u : rule =
        seql [pnt NECons, try (seql [pnt NCatOp, pnt NECat] id)]
             (bindNT NECat);
+  (* o, THEN and the like bind tighter than relations and |>, and looser than
+     ^ and @, as in pa_j. *)
+  fun rule_NEHolInfix u : rule =
+       peg_linfix (Inl NEHolInfix) (pnt NECat) (pnt NHolInfixOp);
   fun rule_NRelOp u : rule =
        pegf (choicel [tokeq EqualT, tokeq LessT, tokeq GreaterT, tokeq NeqT,
                       tokSymP (validRelOp)])
             (bindNT NRelOp);
   fun rule_NERel u : rule =
-       peg_linfix (Inl NERel) (pnt NECat) (pnt NRelOp);
+       peg_linfix (Inl NERel) (pnt NEHolInfix) (pnt NRelOp);
   fun rule_NAndOp u : rule =
        pegf (choicel [tokeq AmpT, tokeq AndalsoT])
             (bindNT NAndOp);
@@ -623,11 +627,9 @@ structure CandleGrammar = struct
   fun rule_NEOr u : rule =
        seql [pnt NEAnd, try (seql [pnt NOrOp, pnt NEOr] id)]
             (bindNT NEOr);
-  fun rule_NEHolInfix u : rule =
-       peg_linfix (Inl NEHolInfix) (pnt NEOr) (pnt NHolInfixOp);
   fun rule_NEProd u : rule =
-       seql [pnt NEHolInfix,
-             rpt (seql [tokeq CommaT, pnt NEHolInfix] id) List.concat]
+       seql [pnt NEOr,
+             rpt (seql [tokeq CommaT, pnt NEOr] id) List.concat]
             (bindNT NEProd);
   fun rule_NAssignOp u : rule =
        pegf (choicel [tokeq UpdateT, tokeq LarrowT])

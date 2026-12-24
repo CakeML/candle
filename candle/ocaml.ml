@@ -314,6 +314,13 @@ module Candle = struct
        | 0 -> cmp3 c1 c2
        | c -> c)
     | c -> c
+  (* The eight bytes from i on, the first the least significant. *)
+  let word64_le b i =
+    let get i = try Cake.Word8_array.sub b i
+      with Subscript -> invalid_arg "index out of bounds" in
+    Cake.Word64.concatAll
+      (get i)       (get (i + 1)) (get (i + 2)) (get (i + 3))
+      (get (i + 4)) (get (i + 5)) (get (i + 6)) (get (i + 7))
   (* Targets of candle/boot's lowering of for and while loops. *)
   let rec for_to i hi f = if i > hi then () else (f i; for_to (i + 1) hi f)
   let rec for_downto i lo f = if i < lo then () else (f i; for_downto (i - 1) lo f)
@@ -364,6 +371,8 @@ let pp_exn e =
   | Lazy.Undefined -> Pretty_printer.token "Lazy.Undefined"
   | _ -> pp_exn e;;
 
+type bytes = word8array;;
+
 module Bytes = struct
   let length s = Cake.Word8_array.length s
   (* NOTE OCaml also raises Invalid_argument if  n > Sys.max_string_length;
@@ -372,9 +381,14 @@ module Bytes = struct
   let create n =
     if n < 0 then invalid_arg "Bytes.create" else
       Cake.Word8_array.array n (Cake.Word8.fromInt 0)
-  let get s n = try Cake.Word8_array.sub s n
+  let get b i = try Cake.Char.fromByte (Cake.Word8_array.sub b i)
     with Subscript -> invalid_arg "index out of bounds"
-  let set s n c = try Cake.Word8_array.update s n c
+  let set b i c = try Cake.Word8_array.update b i (Cake.Word8.fromChar c)
+    with Subscript -> invalid_arg "index out of bounds"
+  let get_uint8 b i = try Cake.Word8.toInt (Cake.Word8_array.sub b i)
+    with Subscript -> invalid_arg "index out of bounds"
+  (* The low 8 bits of n are stored. *)
+  let set_uint8 b i n = try Cake.Word8_array.update b i (Cake.Word8.fromInt n)
     with Subscript -> invalid_arg "index out of bounds"
   let blit_string src src_pos dst dst_pos len =
     if len < 0 || src_pos < 0 || src_pos > Cake.String.size src - len
@@ -382,31 +396,40 @@ module Bytes = struct
     then invalid_arg "String.blit / Bytes.blit_string"
     else Cake.Word8_array.copyVec src src_pos len dst dst_pos
   let to_string s = Cake.Word8_array.substring s 0 (length s)
+  let of_string s =
+    let n = Cake.String.size s in
+    let b = create n in
+    blit_string s 0 b 0 n; b
+  let sub_string b pos len =
+    if pos < 0 || len < 0 || pos > length b - len
+    then invalid_arg "String.sub / Bytes.sub"
+    else Cake.Word8_array.substring b pos len
+  let sub b pos len = of_string (sub_string b pos len)
+  let copy b = of_string (to_string b)
+  let init n f =
+    let b = create n in
+    Candle.for_to 0 (n - 1) (fun i -> set b i (f i)); b
+  let fill b pos len c =
+    if pos < 0 || len < 0 || pos > length b - len
+    then invalid_arg "String.fill / Bytes.fill"
+    else Candle.for_to pos (pos + len - 1) (fun i -> set b i c)
 
   let set_uint64_le b i v =
   (* loop-unrolling + hard-coding the divisor gives us some instruction
      level parallelism. Since Word8.fromInt = n2w, by n2w_mod we don't need to
      do an explicit mod operation. *)
-    set b i       (Cake.Word8.fromInt v);
-    set b (i + 1) (Cake.Word8.fromInt (Cake.Int.div v 256));
-    set b (i + 2) (Cake.Word8.fromInt (Cake.Int.div v 65536));
-    set b (i + 3) (Cake.Word8.fromInt (Cake.Int.div v 16777216));
-    set b (i + 4) (Cake.Word8.fromInt (Cake.Int.div v 4294967296));
-    set b (i + 5) (Cake.Word8.fromInt (Cake.Int.div v 1099511627776));
-    set b (i + 6) (Cake.Word8.fromInt (Cake.Int.div v 281474976710656));
-    set b (i + 7) (Cake.Word8.fromInt (Cake.Int.div v 72057594037927936))
-  let get_int64_le b i =
-    Cake.Word64.toIntSigned
-      (Cake.Word64.concatAll
-         (get b i)       (get b (i + 1)) (get b (i + 2)) (get b (i + 3))
-         (get b (i + 4)) (get b (i + 5)) (get b (i + 6)) (get b (i + 7)))
+    set_uint8 b i       v;
+    set_uint8 b (i + 1) (Cake.Int.div v 256);
+    set_uint8 b (i + 2) (Cake.Int.div v 65536);
+    set_uint8 b (i + 3) (Cake.Int.div v 16777216);
+    set_uint8 b (i + 4) (Cake.Int.div v 4294967296);
+    set_uint8 b (i + 5) (Cake.Int.div v 1099511627776);
+    set_uint8 b (i + 6) (Cake.Int.div v 281474976710656);
+    set_uint8 b (i + 7) (Cake.Int.div v 72057594037927936)
+  let get_int64_le b i = Cake.Word64.toIntSigned (Candle.word64_le b i)
 
   (* Not present in OCaml (indicated by _-prefix) *)
-  let _get_float_le b i =
-    Cake.Double.fromWord
-      (Cake.Word64.concatAll
-         (get b i)       (get b (i + 1)) (get b (i + 2)) (get b (i + 3))
-         (get b (i + 4)) (get b (i + 5)) (get b (i + 6)) (get b (i + 7)))
+  let _get_float_le b i = Cake.Double.fromWord (Candle.word64_le b i)
 end;;
 
 module Pair = struct
@@ -493,6 +516,7 @@ module List = struct
   let find f l = match Cake.List.find f l with
     | None -> raise Not_found
     | Some x -> x
+  let find_opt f l = Cake.List.find f l
   let nth l i =
     if i < 0 then raise (Invalid_argument "List.nth")
     else if i >= Cake.List.length l then raise (Failure "nth")
@@ -515,6 +539,9 @@ module List = struct
   let rec mem_assoc key = function
     | [] -> false
     | (k, _) :: rest -> k = key || mem_assoc key rest
+  let rec remove_assoc key = function
+    | [] -> []
+    | (k, v) :: l -> if k = key then l else (k, v) :: remove_assoc key l
   let filter f l = Cake.List.filter f l
   let filteri p l =
     Cake.List.rev
@@ -825,12 +852,12 @@ module Sys = struct
     (* Avoid recomputing length by using blit_string instead of of_string *)
     let _ = Bytes.blit_string s 0 bytes 0 slen in
     let _ = Cake.Runtime.customFFI "system" bytes in
-    let ret = Cake.Word8.toInt (Bytes.get bytes 0) in
+    let ret = Bytes.get_uint8 bytes 0 in
     let _ =
       if 0 < ret
       then raise (Sys_error "Sys.command: no termination status for child")
       else () in
-    Cake.Word8.toInt (Bytes.get bytes 1);;
+    Bytes.get_uint8 bytes 1;;
   (* dummy *)
   let time () : float = 0.0;;
   (* dummy *)
@@ -902,6 +929,12 @@ module Stdlib = struct
   let (>=) x y = compare x y >= 0
   let min x y = if x <= y then x else y
   let max x y = if x >= y then x else y
+
+  (* If the input ends early, b is not changed. *)
+  let really_input ic b pos len =
+    if pos < 0 || len < 0 || pos > Bytes.length b - len
+    then invalid_arg "really_input"
+    else Bytes.blit_string (really_input_string ic len) 0 b pos len
 end;;
 include Stdlib;;
 

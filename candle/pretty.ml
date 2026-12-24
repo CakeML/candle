@@ -399,16 +399,19 @@ module Format = struct
   let _printf_concat ss = Cake.String.concat ss;;
 end;;
 
-(* printf, eprintf, fprintf and sprintf are keywords, which candle/boot lowers
-   when they are applied to a literal format. The code it produces uses the
-   names below from the module that the printf function is taken from, so
-   Printf and Format must define the same ones. *)
+(* printf, eprintf, fprintf, bprintf and sprintf are keywords, which candle/boot
+   lowers when they are applied to a literal format. The code it produces uses
+   the names below from the module that the printf function is taken from, so
+   Printf and Format must define the same ones, apart from those of bprintf,
+   which only Printf has, as in OCaml. *)
 module Printf = struct
   let _printf_std = Text_io.stdOut
   let _printf_err = Text_io.stdErr
   let _printf_put oc s = Text_io.output oc s
   (* Candle's channels are unbuffered. *)
   let _printf_flush oc = ()
+  let _printf_bput b s = Buffer.add_string b s
+  let _printf_bflush (b: Buffer.t) = ()
   let _printf_at = "@"
   let _printf_concat ss = Cake.String.concat ss
 end;;
@@ -418,6 +421,13 @@ end;;
 module Candle = struct
   include Candle
   let printf_int n = string_of_int n
+  (* A negative number is taken modulo 2^63, the range of OCaml's int. *)
+  let printf_hex n =
+    let rec go n s =
+      let s = String.make 1 (String.get "0123456789abcdef" (n mod 16)) ^ s in
+      if n < 16 then s else go (n / 16) s in
+    go (if n < 0 then Cake.Int.(mod) n 9223372036854775808 else n) ""
+  let printf_hex_alt n = if n = 0 then "0" else "0x" ^ printf_hex n
   let printf_bool b = if b then "true" else "false"
   let printf_float p x = format_fixed p x
   (* A width w: spaces before (lpad) or after (rpad, flag -) the conversion,

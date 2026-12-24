@@ -27,7 +27,7 @@ module type NUM = sig
 
   val add_num : num -> num -> num
   val sub_num : num -> num -> num
-  val mul_num : num -> num -> num
+  val mult_num : num -> num -> num
   val div_num : num -> num -> num
   val minus_num : num -> num
 
@@ -216,7 +216,7 @@ let ( */) x y =
   | Rat i, Rat j -> Rat (Cake.Rat.( * ) i j)
 ;;
 let ( */) x y = Candle.num_fix (x */ y);;
-let mul_num = ( */);;
+let mult_num = ( */);;
 
 (* A zero divisor fails, with the messages of the num library (HOL Light's
    backend before OCaml 4.14); bignum_zarith.ml returns an infinite or

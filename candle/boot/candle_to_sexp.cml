@@ -7,7 +7,7 @@
    prepended to the parsed declarations: the prelude in candle/ocaml.ml uses
    negint and negfloat, and candle/nums.ml uses rat_minus. Match_failure,
    Assert_failure and CandleExceptions are declared with them, as in
-   repl_glue.cml. *)
+   repl_glue.cml, and so is Cakeml.loadPath, used in candle/hol_loader.ml. *)
 val neg_decs =
   let
     fun neg name m =
@@ -20,7 +20,10 @@ val neg_decs =
     [neg "negint" "Int", neg "negfloat" "Double", neg "rat_minus" "Rat",
      exn "Match_failure", exn "Assert_failure",
      Ast.Dmod "CandleExceptions"
-       [value "match_failure" "Match_failure", value "assert_failure" "Assert_failure"]]
+       [value "match_failure" "Match_failure", value "assert_failure" "Assert_failure"],
+     Ast.Dmod "Cakeml" [Ast.Dlet Ast.Nolocs (Ast.Pvar "loadPath") (Ast.App Ast.Opref
+       [Ast.Con (Some (Ast.Short "::")) [Ast.Lit (Ast.Strlit "."),
+          Ast.Con (Some (Ast.Short "[]")) []]])]]
   end;
 
 (* The kernel's declarations among the top-level declarations ses of

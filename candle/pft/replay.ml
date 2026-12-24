@@ -70,7 +70,7 @@ let read_exactly fd n =
     if i = n then () else
     match Text_io.input1 fd with
     | None -> failwith "read_exactly: EOF"
-    | Some c -> Bytes.set bytes i (Cake.Word8.fromChar c); loop (i + 1)
+    | Some c -> Bytes.set bytes i c; loop (i + 1)
   in
   if n < 0 then failwith ("read_exactly: negative argument")
   else loop 0; Bytes.to_string bytes;;

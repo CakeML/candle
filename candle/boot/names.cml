@@ -59,7 +59,7 @@ structure CandleNames = struct
         else case args of [arg] => ptree_Op arg | _ => Inl (l,"Impossible: nOperatorName");
   (* The printf functions are keywords: applied to a literal format they are
      lowered (expression_support.cml), and a program cannot define them. *)
-  val printf_names = ["printf","eprintf","fprintf","sprintf"];
+  val printf_names = ["printf","eprintf","fprintf","bprintf","sprintf"];
   fun not_keyword l nm = if List.member nm printf_names then
       Inl (l,nm ^ " is a keyword and cannot be defined") else Inr nm;
   (* A value name where it is used; ptree_ValueName is one being defined. *)
