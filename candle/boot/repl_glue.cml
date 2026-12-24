@@ -242,6 +242,7 @@ structure Lexer = struct
     | T_symb string
     | T_comment string
     | T_string string
+    | T_quoted string (* {|...|} *)
     | T_quote string
     | T_char string
     | T_number string
@@ -258,6 +259,7 @@ structure Lexer = struct
     | T_semis => ";;"
     | T_newline => "\n"
     | T_string s => "\"" ^ s ^ "\""
+    | T_quoted s => "{|" ^ s ^ "|}"
     | T_quote s =>
         (case unquote of
            None => "`" ^ s ^ "`"
@@ -299,9 +301,9 @@ structure Lexer = struct
       case Alist.lookup keywords s of
         None => T_other s
       | Some tok => tok;
-    (* Not the left parenthesis: a symbol run must stop before it, so that
-       nextToken sees a comment that opens there. *)
-    fun is_symbol c = Char.contains "#$&*+-/=>@^|~!?%<:.)[]{}," c;
+    (* Not the left parenthesis or brace: a symbol run must stop before them,
+       so that nextToken sees a comment or a quoted string that opens there. *)
+    fun is_symbol c = Char.contains "#$&*+-/=>@^|~!?%<:.)[]}," c;
     fun is_name_char c =
       Char.isAlphaNum c orelse c = #"_" orelse c = #"'";
     fun is_int_char c =
@@ -394,6 +396,22 @@ structure Lexer = struct
           case scan_escaped #"\"" of
             None => Some (T_unfinished "string")
           | Some s => Some (T_string s)
+        fun scan_quoted () =
+          let
+            fun nom acc =
+              (Interrupt.check ();
+               case nextChar () of
+                 None => Some (T_unfinished "quoted string")
+               | Some #"|" =>
+                   (case peekChar () of
+                      Some #"}" =>
+                        (nextChar ();
+                         Some (T_quoted (String.implode (List.rev acc))))
+                    | _ => nom (#"|" :: acc))
+               | Some c => nom (c :: acc))
+          in
+            nom []
+          end
         (* This code will intentionally let through some bad tokens (it
            doesn't check whether escape sequences are well formed), but those
            will get stuck in the real lexer. *)
@@ -443,6 +461,13 @@ structure Lexer = struct
                       None => Some (T_unfinished "comment")
                     | Some str => Some (T_comment str))
                | _ => Some (T_symb "("))
+          (* Attempt to scan quoted string *)
+          | Some #"{" =>
+              (case peekChar () of
+                 Some #"|" =>
+                   (nextChar ();
+                    scan_quoted ())
+               | _ => Some (T_symb "{"))
           (* Attempt to scan char literal or type variable *)
           | Some #"'" => scan_charlit_or_tyvar ()
           (* Attempt to scan string literal *)

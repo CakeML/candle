@@ -120,6 +120,10 @@ def directives(text):
             else:
                 yield i, j + 1, 'quote', text[i + 1:j]
                 i = j + 1
+        elif depth == 0 and text.startswith('{|', i):
+            # Skip quoted string.
+            j = text.find('|}', i + 2)
+            i = j + 2 if j != -1 else n
         elif depth == 0 and WORD.match(text, i):
             word = WORD.match(text, i).group()
             if word in ('needs', 'loads', 'loadt', '#use'):

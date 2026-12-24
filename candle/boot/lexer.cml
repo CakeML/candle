@@ -65,6 +65,15 @@ structure CandleLexer = struct
         | Some (c,tl,loc2) => scan_strlit (c::acc) tl loc2)
     | c::tl => scan_strlit (c::acc) tl (next_loc 1 loc);
 
+  (* The rest of a quoted string {|...|}, which has no escape sequences. *)
+  fun scan_quoted acc cs loc =
+    case cs of
+      [] => Some (ErrorS,CandleLocation.Locs loc loc,cs)
+    | #"|" :: #"}" :: tl =>
+        Some (StringS (List.rev acc),CandleLocation.Locs loc (next_loc 1 loc),tl)
+    | #"\n"::tl => scan_quoted (#"\n"::acc) tl (next_line loc)
+    | c::tl => scan_quoted (c::acc) tl (next_loc 1 loc);
+
   fun scan_charlit cs loc =
     case cs of
       [] => Some (ErrorS,CandleLocation.Locs loc loc,cs)
@@ -165,6 +174,8 @@ structure CandleLexer = struct
               scan_float_or_int input loc
           | _ => scan_float_or_int input loc)
         else if c = #"\"" then scan_strlit [] cs (next_loc 1 loc)
+        else if List.isPrefix [#"{",#"|"] input then
+          scan_quoted [] (List.drop cs 1) (next_loc 2 loc)
         else if c = #"'" then
           (case scan_charlit cs (next_loc 1 loc) of
             None => Some (OtherS [c],CandleLocation.Locs loc loc,cs)

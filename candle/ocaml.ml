@@ -503,9 +503,15 @@ module List = struct
   let hd = function
     | [] -> failwith "hd"
     | h :: _ -> h
+  let tl = function
+    | [] -> failwith "tl"
+    | _ :: t -> t
   let rec assoc key = function
     | [] -> raise Not_found
     | (k, v) :: rest -> if k = key then v else assoc key rest
+  let rec assq key = function
+    | [] -> raise Not_found
+    | (k, v) :: rest -> if k == key then v else assq key rest
   let rec mem_assoc key = function
     | [] -> false
     | (k, _) :: rest -> k = key || mem_assoc key rest
@@ -545,7 +551,13 @@ module List = struct
     | [], [] -> true
     | a :: l1', b :: l2' -> p a b && for_all2 p l1' l2'
     | _ -> invalid_arg "List.for_all2"
+  let rec exists2 p l1 l2 =
+    match l1, l2 with
+    | [], [] -> false
+    | a :: l1', b :: l2' -> p a b || exists2 p l1' l2'
+    | _ -> invalid_arg "List.exists2"
   let mem a set = Cake.List.member a set
+  let memq a set = Cake.List.exists (fun x -> x == a) set
   let rev xs = Cake.List.rev xs
   let concat xss = Cake.List.concat xss
   let flatten xss = Cake.List.concat xss
@@ -629,6 +641,11 @@ module String = struct
     let up c = let n = Cake.Char.ord c in
       if n >= 97 && n <= 122 then Cake.Char.chr (n - 32) else c in
     Cake.String.implode (Cake.List.map up (Cake.String.explode s))
+  let lowercase_ascii s =
+    let low c = let n = Cake.Char.ord c in
+      if n >= 65 && n <= 90 then Cake.Char.chr (n + 32) else c in
+    Cake.String.implode (Cake.List.map low (Cake.String.explode s))
+  let for_all p s = Cake.List.all p (Cake.String.explode s)
   (* Searches for a character, with OCaml's exceptions: Not_found when it is
      absent, Invalid_argument when the start is not a position of the
      string. Forward searches use CakeML's String.findi. *)
@@ -1141,6 +1158,30 @@ module Filename = struct
     let n = String.length dir in
     if n = 0 || String.get dir (n - 1) = '/' then dir ^ file
     else dir ^ "/" ^ file
+  (* The last component; slashes at the end do not count. *)
+  let basename s =
+    let rec last i =
+      if i >= 0 && String.get s i = '/' then last (i - 1) else i in
+    let rec first i =
+      if i > 0 && String.get s (i - 1) <> '/' then first (i - 1) else i in
+    if s = "" then "."
+    else
+      let e = last (String.length s - 1) in
+      if e < 0 then "/"
+      else let b = first e in String.sub s b (e + 1 - b)
+  (* The extension starts at the last period of the last component, provided
+     a character other than a period comes before it there. *)
+  let remove_extension s =
+    let rec dot i =
+      if i < 0 || String.get s i = '/' then None
+      else if String.get s i = '.' then Some i
+      else dot (i - 1) in
+    let rec named i =
+      i >= 0 && String.get s i <> '/' &&
+      (String.get s i <> '.' || named (i - 1)) in
+    match dot (String.length s - 1) with
+    | Some i when named (i - 1) -> String.sub s 0 i
+    | _ -> s
   (* Creates the file in /tmp whatever TMPDIR says, by a check and then a
      non-exclusive creation, with open_out's permissions. *)
   let temp_file prefix suffix =
