@@ -18,6 +18,7 @@ loadt "candle/cval/cval_tests/mutual.ml";;
 loadt "candle/cval/cval_tests/dtype.ml";;
 loadt "candle/cval/cval_tests/int.ml";;
 loadt "candle/cval/cval_tests/auto.ml";;
+loadt "candle/cval/cval_tests/literal.ml";;
 
 (* HOL4's tests and examples of cv_compute, ported. *)
 loadt "candle/cval/cval_tests/hol4_selftest.ml";;

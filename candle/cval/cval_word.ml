@@ -38,6 +38,34 @@ cval_from_clauses := !cval_from_clauses @ [CVAL_FROM_WORD_WORD; DIMINDEX_CLAUSES
 
 cval_to_add [cval_to_word_def];;
 
+(* The acceptance test of words (candle/cval/cval_literal.ml), one constant  *)
+(* for each width.                                                           *)
+let CVAL_ACCEPT_WORD = prove
+ (`!v m. m = 2 EXP dimindex(:N)
+         ==> cval_c2b (Cexp_if (Cexp_ispair v) (Cexp_num 0)
+                               (Cexp_less v (Cexp_num m)))
+         ==> ?x:N word. cval_from_word x = v`,
+  REWRITE_TAC[CVAL_C2B_LESS] THEN REPEAT STRIP_TAC THEN
+  EXISTS_TAC `word n:N word` THEN
+  REWRITE_TAC[CVAL_FROM_WORD_WORD] THEN ASM_MESON_TAC[MOD_LT]);;
+
+cval_accept_hooks := (fun ty ->
+  match (try dest_type ty with Failure _ -> "", []) with
+    "word", [n] when not (is_vartype n) ->
+      let v = `v:cval` in
+      let th = SPEC v (INST_TYPE [n,`:N`] CVAL_ACCEPT_WORD) in
+      let size = cval_closed_eval_conv
+                   (subst [mk_comb(`dimindex:(N->bool)->num`, `(:N)`),
+                           `d:num`] `2 EXP d` |> inst [n,`:N`]) in
+      let th = MP (SPEC (rand(concl size)) (GEN `m:num` (SPEC_ALL th))) (SYM size) in
+      incr cval_accept_count;
+      let k = mk_var("cval_accept_word_" ^ string_of_int !cval_accept_count,
+                     `:cval->cval`) in
+      let def = SPEC_ALL(new_definition
+        (mk_eq(mk_comb(k, v), rand(fst(dest_imp(concl th)))))) in
+      Some(def, GEN v (CONV_RULE (LAND_CONV(RAND_CONV(REWR_CONV(SYM def)))) th))
+  | _ -> None) :: !cval_accept_hooks;;
+
 (* ------------------------------------------------------------------------- *)
 (* Widths (HOL4's cv_rep_dimindex): dimindex(:N) stays a closed argument of  *)
 (* Cexp_num, evaluated once N is concrete.                                   *)

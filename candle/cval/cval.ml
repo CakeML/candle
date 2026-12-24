@@ -18,3 +18,4 @@ needs "candle/cval/cval_trans.ml";;
 needs "candle/cval/cval_datatype.ml";;
 needs "candle/cval/cval_oneline.ml";;
 needs "candle/cval/cval_std.ml";;
+needs "candle/cval/cval_literal.ml";;
