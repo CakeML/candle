@@ -153,4 +153,12 @@ cval_test_eq "eval mutual at :8" (fun () -> cval_eval `cvw_mb8 (word 255)`)
 cval_test_eq "eval mutual at :16" (fun () -> cval_eval `cvw_mb16 (word 255)`)
   `cvw_mb16 (word 255) = word 256`;;
 
+(* Literals of words. *)
+cval_test_literal "literal" `word 200:8 word`;;
+cval_test_literal "literal, list" `[word 5; word 15]:(4 word)list`;;
+cval_test_literal "literal, 64" `(word 18446744073709551615:64 word, T)`;;
+cval_test_not_literal "not a literal" `:8 word` `Cexp_num 256`;;
+cval_test_not_literal "not a literal, pair" `:8 word`
+  `Cexp_pair (Cexp_num 0) (Cexp_num 0)`;;
+
 cval_test_summary "word";;

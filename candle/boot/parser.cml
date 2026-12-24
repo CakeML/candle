@@ -1,10 +1,14 @@
 (*
   CandleParser.parse, the string entry point of the parser: Ast declarations
   with the phrase's located warnings, in order, or a located error. It does
-  no I/O.
+  no I/O. It remembers the record types, inline-record constructors and opened
+  structures of the phrases parsed so far: forget_phrase drops those added
+  since the last start_phrase, for a phrase that fails.
 *)
 structure CandleParser = struct
   open CandleLocation;
+  val start_phrase = CandleConversionSupport.start_phrase;
+  val forget_phrase = CandleConversionSupport.forget_phrase;
   fun parse input =
     (CandleSupport.warnings := [];
      case CandleFrontEnd.parse_tree input of

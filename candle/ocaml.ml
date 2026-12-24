@@ -81,7 +81,10 @@ module Stdlib = struct
     | None -> failwith "int_of_string"
 
   (* Left shifting integers. HOL Light expects these to not be bigints, so I
-     suppose we can just map in and out of word64. *)
+     suppose we can just map in and out of word64. So the bit operations work
+     on 64 bits without a sign, where OCaml's work on 63 bits with a sign: a
+     result that is negative in OCaml is a large positive number here (lnot 0 is
+     2^64 - 1), and lsr on a negative number differs too. *)
   let (lsl) x y =
     Cake.Word64.toInt
       (Cake.Word64.(<<) (Cake.Word64.fromInt x) (Cake.Word64.fromInt y))
@@ -122,7 +125,8 @@ let pp_rat r =
   Pretty_printer.token (string_of_int n ^ "/" ^ string_of_int d)
 ;;
 
-(* TODO Need a better string escaping thing. *)
+(* For pp_char. Unlike String.escaped, it leaves other unprintable characters
+   as they are. *)
 let escaped =
   let rec escape cs =
     match cs with
@@ -499,24 +503,43 @@ module List = struct
   let hd = function
     | [] -> failwith "hd"
     | h :: _ -> h
+  let tl = function
+    | [] -> failwith "tl"
+    | _ :: t -> t
   let rec assoc key = function
     | [] -> raise Not_found
     | (k, v) :: rest -> if k = key then v else assoc key rest
+  let rec assq key = function
+    | [] -> raise Not_found
+    | (k, v) :: rest -> if k == key then v else assq key rest
   let rec mem_assoc key = function
     | [] -> false
     | (k, _) :: rest -> k = key || mem_assoc key rest
   let filter f l = Cake.List.filter f l
+  let filteri p l =
+    Cake.List.rev
+      (Cake.List.foldli (fun i x acc -> if p i x then x :: acc else acc) [] l)
+  let filter_map f l = Cake.List.mapPartial f l
   let partition f l = Cake.List.partition f l
   let sort cmp xs = Cake.List.sort (fun x y -> cmp x y <= 0) xs
   let stable_sort cmp xs = sort cmp xs
   let fast_sort cmp xs = sort cmp xs
   let length xs = Cake.List.length xs
   let map f xs = Cake.List.map f xs
+  (* If the lengths differ, f is applied to every pair of elements before
+     Invalid_argument is raised. OCaml's can raise it one pair sooner. *)
   let rec map2 f xs ys =
     match xs, ys with
     | [], [] -> []
-    | x :: xs', y :: ys' -> f x y :: map2 f xs' ys'
+    | x :: xs', y :: ys' -> let z = f x y in z :: map2 f xs' ys'
     | _ -> invalid_arg "List.map2"
+  let rec iter2 f xs ys =
+    match xs, ys with
+    | [], [] -> ()
+    | x :: xs', y :: ys' -> f x y; iter2 f xs' ys'
+    | _ -> invalid_arg "List.iter2"
+  let init n f =
+    if n < 0 then invalid_arg "List.init" else Cake.List.tabulate n f
   let mapi f l = Cake.List.mapi f l
   let rec fold_left2 f acc l1 l2 =
     match l1, l2 with
@@ -528,10 +551,20 @@ module List = struct
     | [], [] -> true
     | a :: l1', b :: l2' -> p a b && for_all2 p l1' l2'
     | _ -> invalid_arg "List.for_all2"
+  let rec exists2 p l1 l2 =
+    match l1, l2 with
+    | [], [] -> false
+    | a :: l1', b :: l2' -> p a b || exists2 p l1' l2'
+    | _ -> invalid_arg "List.exists2"
   let mem a set = Cake.List.member a set
+  let memq a set = Cake.List.exists (fun x -> x == a) set
   let rev xs = Cake.List.rev xs
   let concat xss = Cake.List.concat xss
   let flatten xss = Cake.List.concat xss
+  let concat_map f l = concat (map f l)
+  let combine xs ys =
+    if length xs = length ys then Cake.List.zip (xs, ys)
+    else invalid_arg "List.combine"
   let rev_append l1 l2 =
     let rec aux acc l =
       match l with
@@ -570,15 +603,49 @@ module String = struct
     with Subscript -> raise (Invalid_argument "index out of bounds")
   let length s = Cake.String.size s;;
   let compare x y = Candle.ordering_to_int Cake.String.compare x y
-  let escaped s = Cake.String.escape_str s
+  let escaped s =
+    let plain c =
+      let n = Char.code c in
+      32 <= n && n <= 126 && c <> '"' && c <> '\\' in
+    let digit n = Cake.String.str (Char.chr (48 + n)) in
+    let esc c =
+      match c with
+      | '"' -> "\\\""
+      | '\\' -> "\\\\"
+      | '\n' -> "\\n"
+      | '\t' -> "\\t"
+      | '\r' -> "\\r"
+      | '\b' -> "\\b"
+      | _ ->
+          if plain c then Cake.String.str c
+          else
+            let n = Char.code c in
+            "\\" ^ digit (n / 100) ^ digit (n / 10 mod 10) ^ digit (n mod 10) in
+    let cs = Cake.String.explode s in
+    if Cake.List.all plain cs then s
+    else Cake.String.concat (Cake.List.map esc cs)
   let concat sep ss = Cake.String.concatWith sep ss
   let split_on_char c s = Cake.String.fields (fun d -> d = c) s
   (* Not Cake.String.translate, which applies f to the last character first. *)
   let map f s = Cake.String.implode (Cake.List.map f (Cake.String.explode s))
+  let iter f s = Cake.List.app f (Cake.String.explode s)
+  (* Also removes vertical tabs, which OCaml's keeps. *)
+  let trim s =
+    match Cake.String.findi (fun c -> not (Cake.Char.isSpace c)) 0 s with
+    | None -> ""
+    | Some i ->
+        let rec last j =
+          if Cake.Char.isSpace (Cake.String.sub s j) then last (j - 1) else j in
+        Cake.String.substring s i (last (Cake.String.size s - 1) - i + 1)
   let uppercase_ascii s =
     let up c = let n = Cake.Char.ord c in
       if n >= 97 && n <= 122 then Cake.Char.chr (n - 32) else c in
     Cake.String.implode (Cake.List.map up (Cake.String.explode s))
+  let lowercase_ascii s =
+    let low c = let n = Cake.Char.ord c in
+      if n >= 65 && n <= 90 then Cake.Char.chr (n + 32) else c in
+    Cake.String.implode (Cake.List.map low (Cake.String.explode s))
+  let for_all p s = Cake.List.all p (Cake.String.explode s)
   (* Searches for a character, with OCaml's exceptions: Not_found when it is
      absent, Invalid_argument when the start is not a position of the
      string. Forward searches use CakeML's String.findi. *)
@@ -682,7 +749,10 @@ module Array = struct
 end;;
 
 module Printexc = struct
-  let to_string (e: exn) = "TODO stub (Printexc.to_string)"
+  (* The text the REPL prints for e: Failure "x", where OCaml's is Failure("x").
+     An exception that pp_exn above does not know gives "<exn>". *)
+  let to_string e =
+    Cake.String.concat (append (Pretty_printer.toAppList (pp_exn e)))
 end;;
 
 (* TODO Move Random module to CakeML basis. *)
@@ -1088,6 +1158,30 @@ module Filename = struct
     let n = String.length dir in
     if n = 0 || String.get dir (n - 1) = '/' then dir ^ file
     else dir ^ "/" ^ file
+  (* The last component; slashes at the end do not count. *)
+  let basename s =
+    let rec last i =
+      if i >= 0 && String.get s i = '/' then last (i - 1) else i in
+    let rec first i =
+      if i > 0 && String.get s (i - 1) <> '/' then first (i - 1) else i in
+    if s = "" then "."
+    else
+      let e = last (String.length s - 1) in
+      if e < 0 then "/"
+      else let b = first e in String.sub s b (e + 1 - b)
+  (* The extension starts at the last period of the last component, provided
+     a character other than a period comes before it there. *)
+  let remove_extension s =
+    let rec dot i =
+      if i < 0 || String.get s i = '/' then None
+      else if String.get s i = '.' then Some i
+      else dot (i - 1) in
+    let rec named i =
+      i >= 0 && String.get s i <> '/' &&
+      (String.get s i <> '.' || named (i - 1)) in
+    match dot (String.length s - 1) with
+    | Some i when named (i - 1) -> String.sub s 0 i
+    | _ -> s
   (* Creates the file in /tmp whatever TMPDIR says, by a check and then a
      non-exclusive creation, with open_out's permissions. *)
   let temp_file prefix suffix =

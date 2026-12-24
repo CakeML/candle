@@ -96,6 +96,13 @@ structure CandleConversionSupport = struct
         val _ = record_fields := saved
         val _ = inline_records := saved_inline
     in r end;
+  (* The tables above as they were at the start of the current phrase. *)
+  val phrase_start = Ref (!inline_records, !module_path, !record_fields, !opens);
+  fun start_phrase () =
+    phrase_start := (!inline_records, !module_path, !record_fields, !opens);
+  fun forget_phrase () = case !phrase_start of (inlines,path,fields,os) =>
+    (inline_records := inlines; module_path := path;
+     record_fields := fields; opens := os);
   (* The record type of field f written with module path p, as OCaml scopes
      it: for a qualified field, the latest one declared in the structure p
      denotes here; for an unqualified field, the more recent of the latest

@@ -70,6 +70,10 @@ things that Candle does differently, notably:
   `</`) and on records, whose fields CakeML compares in name order.
 - `=` compares references, arrays and records with mutable fields by identity,
   not by contents.
+- `needs`, `loads`, `loadt` and `#use` are reserved syntax, not functions. Each
+  must be a top-level phrase of its own, such as `needs "file.ml";;`, so they
+  cannot be used inside an expression or a module, redefined, or passed as
+  values.
 - Functors and first-class modules are not supported. `let module M = ... in`
   is supported in a chain of local `let`s forming the whole right side of a
   top-level `let`.

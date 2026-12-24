@@ -68,6 +68,23 @@ let cval_test_by_eval name tm pre r =
     let th = MP (cval_test_antecedent tm pre) (EQT_ELIM (cval_eval pre)) in
     if not (aconv (concl th) r) then failwith ("got " ^ string_of_thm th));;
 
+(* The literal of tm, found by encoding tm with rewriting, is accepted by
+   cval_literal, with a theorem about that literal. *)
+let cval_test_literal name tm =
+  cval_test name (fun () ->
+    let ty = type_of tm in
+    let enc = cval_from_eval_conv () (mk_comb(cval_from_for ty, tm)) in
+    let v = rand(concl enc) in
+    let th = cval_literal ty v in
+    let r = mk_eq(mk_comb(cval_from_for ty, mk_comb(cval_to_for ty, v)), v) in
+    if hyp th <> [] || concl th <> r then failwith (string_of_thm th));;
+
+let cval_test_not_literal name ty v =
+  cval_test name (fun () ->
+    match (try Some(cval_literal ty v) with Failure _ -> None) with
+      Some th -> failwith ("accepted: " ^ string_of_thm th)
+    | None -> ());;
+
 let cval_test_summary file =
   print_string ("CVAL-TEST " ^ file ^ " failed: [" ^
                 String.concat "; " (rev !cval_test_failures) ^ "]\n");
