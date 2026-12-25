@@ -321,6 +321,9 @@ module Candle = struct
     Cake.Word64.concatAll
       (get i)       (get (i + 1)) (get (i + 2)) (get (i + 3))
       (get (i + 4)) (get (i + 5)) (get (i + 6)) (get (i + 7))
+  (* What the labelled arguments of a function were given, as candle/boot
+     lowers them. *)
+  type 'a labels = Labels of 'a
   (* Targets of candle/boot's lowering of for and while loops. *)
   let rec for_to i hi f = if i > hi then () else (f i; for_to (i + 1) hi f)
   let rec for_downto i lo f = if i < lo then () else (f i; for_downto (i - 1) lo f)

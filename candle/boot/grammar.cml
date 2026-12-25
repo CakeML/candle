@@ -27,7 +27,7 @@ structure CandleGrammar = struct
     | NDefItem | NShiftOp | NMultOp | NAddOp | NRelOp | NAndOp | NOrOp
     | NCatOp | NPrefixOp | NAssignOp | NPatLiteral | NStart | NCakeMLPragma
     | NIncludeDef | NELocalOpen | NEPlainRecord | NEPlainUpdate | NFieldSel
-    | NPPlainRec | NPFieldPat;
+    | NPPlainRec | NPFieldPat | NELabel | NPLabel;
   type rule = (CandleTokens.token,(nonterm,int) sum,
     (CandleTokens.token,nonterm) CandleTree.tree list,string) CandlePeg.symbol;
 end;
@@ -472,7 +472,7 @@ structure CandleGrammar = struct
              tokeq LbraceT, pnt NUpdates, try (tokeq SemiT), tokeq RbraceT]
             (bindNT NERecCons);
   fun rule_NEFunapp u : rule =
-       seql [pnt NERecProj, rpt (pnt NERecProj) List.concat]
+       seql [pnt NERecProj, rpt (choicel [pnt NERecProj, pnt NELabel]) List.concat]
             (fn l => case l of
                    [] => []
                  | h::t => [foldl (fn a => fn b => mkNd (Inl NEFunapp) [a, b])
@@ -763,7 +763,7 @@ structure CandleGrammar = struct
   fun rule_NPattern u : rule =
        pegf (pnt NPOps) (bindNT NPattern);
   fun rule_NPatterns u : rule =
-       seql [pnt NPBase, try (pnt NPatterns)]
+       seql [choicel [pnt NPBase, pnt NPLabel], try (pnt NPatterns)]
             (bindNT NPatterns);
   fun rule_NStart u : rule =
        seql [try (pnt NModuleItems)] (bindNT NStart);
@@ -814,6 +814,22 @@ structure CandleGrammar = struct
   fun rule_NELocalOpen u : rule =
        seql [pnt NModulePath, tokeq DotT, tokeq LparT, pnt NExpr, tokeq RparT]
             (bindNT NELocalOpen);
+  (* Labelled arguments ~x, ~x:e, ?x and ?x:e, and parameters ~x, ~x:p, ~(x:t),
+     ?x, ?(x:t) and ?(x=e). ~x: is one token, so in let f ~x : t = e the type
+     is f's result type. *)
+  fun rule_NELabel u : rule =
+       choicel [seql [tokLabel (), pnt NERecProj] (bindNT NELabel),
+                seql [choicel [tokeq TildeT, tokeq QuestionT], pnt NFieldName]
+                     (bindNT NELabel)];
+  fun rule_NPLabel u : rule =
+       choicel [seql [tokLabel (), pnt NPBase] (bindNT NPLabel),
+                seql [choicel [tokeq TildeT, tokeq QuestionT],
+                      choicel [pnt NFieldName,
+                               seql [tokeq LparT, pnt NFieldName,
+                                     try (seql [tokeq ColonT, pnt NType] id),
+                                     try (seql [tokeq EqualT, pnt NExpr] id),
+                                     tokeq RparT] id]]
+                     (bindNT NPLabel)];
   val rules : ((nonterm,int) sum * rule) list = [
 (Inl NIncludeDef,rule_NIncludeDef ()),
 (Inl NELocalOpen,rule_NELocalOpen ()),
@@ -821,7 +837,9 @@ structure CandleGrammar = struct
 (Inl NEPlainUpdate,rule_NEPlainUpdate ()),
 (Inl NFieldSel,rule_NFieldSel ()),
 (Inl NPPlainRec,rule_NPPlainRec ()),
-(Inl NPFieldPat,rule_NPFieldPat ())
+(Inl NPFieldPat,rule_NPFieldPat ()),
+(Inl NELabel,rule_NELabel ()),
+(Inl NPLabel,rule_NPLabel ())
   ];
   in
   fun chunk_11 u = rules;
@@ -969,6 +987,8 @@ structure CandleGrammar = struct
     | Inl NFieldSel => Some (Vector.sub rule_vector 133)
     | Inl NPPlainRec => Some (Vector.sub rule_vector 134)
     | Inl NPFieldPat => Some (Vector.sub rule_vector 135)
+    | Inl NELabel => Some (Vector.sub rule_vector 136)
+    | Inl NPLabel => Some (Vector.sub rule_vector 137)
     | _ => None;
   val grammar = (lookup,"Unexpected end-of-file","Unexpected token",
                  "Expected token, found end-of-file","Not combinator failed");

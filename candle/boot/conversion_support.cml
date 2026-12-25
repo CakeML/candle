@@ -57,6 +57,12 @@ structure CandleConversionSupport = struct
   val inline_records = Ref ([] : string list);
   fun add_inline_record c = inline_records := c :: !inline_records;
   fun is_inline_record c = List.member c (!inline_records);
+  (* The names bound to functions with labels here, with all their labels. A
+     declaration that binds such a name again adds hidden names that make the
+     old labels type errors; the binding itself is as for any other name. *)
+  val labelled_names = Ref ([] : (string * string list) list);
+  fun run_name f = f ^ "~";
+  fun slots_name f = f ^ "?";
   (* The structures enclosing the declaration being converted, outermost
      first. *)
   val module_path = Ref ([] : string list);
@@ -97,12 +103,12 @@ structure CandleConversionSupport = struct
         val _ = inline_records := saved_inline
     in r end;
   (* The tables above as they were at the start of the current phrase. *)
-  val phrase_start = Ref (!inline_records, !module_path, !record_fields, !opens);
+  val phrase_start = Ref (!inline_records, !module_path, !record_fields, !opens, !labelled_names);
   fun start_phrase () =
-    phrase_start := (!inline_records, !module_path, !record_fields, !opens);
-  fun forget_phrase () = case !phrase_start of (inlines,path,fields,os) =>
+    phrase_start := (!inline_records, !module_path, !record_fields, !opens, !labelled_names);
+  fun forget_phrase () = case !phrase_start of (inlines,path,fields,os,labelled) =>
     (inline_records := inlines; module_path := path;
-     record_fields := fields; opens := os);
+     record_fields := fields; opens := os; labelled_names := labelled);
   (* The record type of field f written with module path p, as OCaml scopes
      it: for a qualified field, the latest one declared in the structure p
      denotes here; for an unqualified field, the more recent of the latest

@@ -32,6 +32,7 @@ structure CandleGrammarSupport = struct
   fun tokSymP p = tok (fn t => case t of SymbolT s => p s | _ => False) mktokLf;
   fun tokIdP p = tok (fn t => case t of IdentT s => p s | _ => False) mktokLf;
   fun tokPragma u = tok (fn t => case t of PragmaT s => True | _ => False) mktokLf;
+  fun tokLabel u = tok (fn t => case t of LabelT s => True | _ => False) mktokLf;
   fun isInt t = case t of IntT _ => True | _ => False;
   fun isFloat t = case t of FloatT _ => True | _ => False;
   fun isString t = case t of StringT _ => True | _ => False;

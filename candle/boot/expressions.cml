@@ -131,6 +131,11 @@ structure CandleExpressions = struct
           | None => bind (path_to_ns l path) (fn id => fmap (compatCurryE id) (ptree_Expr NERecProj e)))
         | _ => err "Impossible: nEConstr")
       | NEFunapp => (case args of [e] => ptree_Expr NERecProj e
+        | [f,Nd (Inl NELabel,_) [lab,a]] => bind (ptree_Expr NEFunapp f) (fn x =>
+            bind (token lab) (fn tk => case tk of
+              LabelT s => bind (ptree_Expr NERecProj a) (give_label l x s)
+            | _ => bind (ptree_FieldName a) (fn nm =>
+                give_label l x ((if tk = TildeT then "~" else "?") ^ nm) (Ast.Ident (Ast.Short nm)))))
         | [f,a] => bind (ptree_Expr NEFunapp f) (fn x =>
             fmap (fn y => build_funapp x [y]) (ptree_Expr NERecProj a))
         | _ => err "Impossible: nEFunapp")
@@ -188,7 +193,10 @@ structure CandleExpressions = struct
           bind (ptree_LetRecBindings bs) (fn binds => fmap (fn x => Ast.Letrec (build_letrec binds) x)
             (ptree_Expr NExpr e))) | _ => err "Impossible: nELetRec")
       | NELet => (case args of [lt,bs,it,e] => bind (check_tokens [(lt,LetT),(it,InT)]) (fn _ =>
-          bind (ptree_LetBindings bs) (fn binds => fmap (fn x => build_lets x binds) (ptree_Expr NExpr e)))
+          let val outer = !labelled_names
+          in bind (bind (ptree_LetBindings bs) (label_lets l)) (fn binds => fmap (fn x =>
+            (labelled_names := outer; List.foldr (fn bs => fn y => build_lets y bs) x binds))
+            (ptree_Expr NExpr e)) end)
         | [lt,ot,p,it,e] => bind (check_tokens [(lt,LetT),(ot,OpenT),(it,InT)]) (fn _ =>
             bind (ptree_ModulePath p) (fn path => fmap (fn x => Ast.Open path x) (ptree_Expr NExpr e)))
         | [lt,mt,id,eq,me,it,e] => err "let module is supported only in a chain of local lets that is the whole right side of a top-level let"
@@ -197,13 +205,13 @@ structure CandleExpressions = struct
           bind (ptree_Expr NExpr e) (fn x => fmap (fn rows => build_match x rows)
             (ptree_PatternMatch pm))) | _ => err "Impossible: nEMatch")
       | NEFun => let fun params ps = bind (nterm_of ps) (fn nt =>
-              if nt = Inl NPatterns then ptree_Patterns ps
-              else fmap (fn alts => [alts]) (ptree_Pattern ps)) in
+              if nt = Inl NPatterns then ptree_Params ps
+              else fmap (fn alts => [Plain alts]) (ptree_Pattern ps)) in
         (case args of [ft,ps,ar,e] => bind (check_tokens [(ft,FunT),(ar,RarrowT)]) (fn _ =>
-          bind (params ps) (fn pats => fmap (fn x => build_fun_lam x pats) (ptree_Expr NExpr e)))
+          bind (params ps) (fn pats => fmap (fn x => build_params x pats) (ptree_Expr NExpr e)))
         | [ft,ps,colon,ty,ar,e] => bind (check_tokens [(ft,FunT),(ar,RarrowT)]) (fn _ =>
           bind (params ps) (fn pats => bind (ptree_Expr NExpr e) (fn x =>
-          fmap (fn t => build_fun_lam (annot_exp l x t) pats) (ptree_Type ty))))
+          fmap (fn t => build_params (annot_exp l x t) pats) (ptree_Type ty))))
         | _ => err "Impossible: nEFun") end
       | NEFunction => (case args of [ft,pm] => bind (expect_tok ft FunctionT) (fn _ =>
           fmap build_function (ptree_PatternMatch pm))
@@ -240,10 +248,10 @@ structure CandleExpressions = struct
       let fun finish nm ps x = Inr (nm,ps,x)
       in if n <> Inl NLetRecBinding then Inl (l,"Expected a let rec binding non-terminal") else case args of
         [id,ps,c,ty,eq,e] => bind (check_tokens [(c,ColonT),(eq,EqualT)]) (fn _ =>
-          bind (ptree_ValueName id) (fn nm => bind (ptree_Patterns ps) (fn qs =>
+          bind (ptree_ValueName id) (fn nm => bind (bind (ptree_Params ps) (plain_params l)) (fn qs =>
           bind (ptree_Type ty) (fn t => bind (ptree_Expr NExpr e) (fn x => finish nm qs (annot_exp l x t))))))
       | [id,ps,eq,e] => bind (expect_tok eq EqualT) (fn _ =>
-          bind (ptree_ValueName id) (fn nm => bind (ptree_Patterns ps) (fn qs =>
+          bind (ptree_ValueName id) (fn nm => bind (bind (ptree_Params ps) (plain_params l)) (fn qs =>
           bind (ptree_Expr NExpr e) (finish nm qs))))
       | [id,c,ty,eq,e] => bind (check_tokens [(eq,EqualT),(c,ColonT)]) (fn _ =>
           bind (ptree_ValueName id) (fn nm => bind (ptree_Type ty) (fn t =>
@@ -263,19 +271,21 @@ structure CandleExpressions = struct
       | _ => Inl (l,"Impossible: nLetRecBindings")
   and ptree_LetBinding pt = case pt of Lf (_,l) => Inl (l,"Expected a let binding non-terminal")
     | Nd (n,l) args =>
-      let fun finish nm ps x = Inr (Inr (nm,ps,x))
+      let fun finish nm ps x = case plain_params l ps of
+              Inr qs => Inr (Inr (nm,qs,x))
+            | _ => Inr (Inl (Inr (Ast.Pvar nm),build_params x ps))
       in if n <> Inl NLetBinding then Inl (l,"Expected a let binding non-terminal") else case args of
         [p,eq,e] => bind (expect_tok eq EqualT) (fn _ => bind (ptree_Pattern p) (fn ps =>
           bind (ptree_Expr NExpr e) (fn x => case ps of [q] => Inr (Inl (q,x))
             | _ => Inl (l,"Or-patterns are not allowed in let (rec) bindings"))))
       | [id,ps,eq,e] => bind (expect_tok eq EqualT) (fn _ =>
-          bind (ptree_ValueName id) (fn nm => bind (ptree_Patterns ps) (fn qs =>
+          bind (ptree_ValueName id) (fn nm => bind (ptree_Params ps) (fn qs =>
           bind (ptree_Expr NExpr e) (finish nm qs))))
       | [id,c,ty,eq,e] => bind (check_tokens [(eq,EqualT),(c,ColonT)]) (fn _ =>
           bind (ptree_ValueName id) (fn nm => bind (ptree_Type ty) (fn t =>
           fmap (fn x => Inl (Inr (Ast.Pvar nm),annot_exp l x t)) (ptree_Expr NExpr e))))
       | [id,ps,c,ty,eq,e] => bind (check_tokens [(eq,EqualT),(c,ColonT)]) (fn _ =>
-          bind (ptree_ValueName id) (fn nm => bind (ptree_Patterns ps) (fn qs =>
+          bind (ptree_ValueName id) (fn nm => bind (ptree_Params ps) (fn qs =>
           bind (ptree_Type ty) (fn t => bind (ptree_Expr NExpr e) (fn x => finish nm qs (annot_exp l x t))))))
       | _ => Inl (l,"Impossible: nLetBinding") end
   and ptree_LetBindings pt = case pt of Lf (_,l) => Inl (l,"Expected a list of let bindings non-terminal")
@@ -284,6 +294,30 @@ structure CandleExpressions = struct
       | [b,a,bs] => bind (expect_tok a AndT) (fn _ => bind (ptree_LetBinding b) (fn x =>
           fmap (fn xs => x::xs) (ptree_LetBindings bs)))
       | _ => Inl (l,"Impossible: nLetBindings")
+  and ptree_Params pt = case pt of Lf (_,l) => Inl (l,"Expected parameters non-terminal")
+    | Nd (n,l) args => if n <> Inl NPatterns then Inl (l,"Expected parameters non-terminal")
+      else case args of [p] => fmap (fn q => [q]) (ptree_Param p)
+        | [p,rest] => bind (ptree_Param p) (fn q => fmap (fn qs => q::qs) (ptree_Params rest))
+        | _ => Inl (l,"Impossible: nPatterns")
+  and ptree_Param pt = case pt of
+      Nd (Inl NPLabel,l) (kind::args) => bind (token kind) (fn k =>
+        let val opt = (k = QuestionT)
+            fun named x f = bind (ptree_FieldName x) (fn nm => f nm (Ast.Pvar nm))
+        in case (k,args) of
+            (LabelT s,[p]) => bind (ptree_Pattern p) (fn qs => case qs of
+                [Inr q] => Inr (Label (String.sub s 0 = #"?") (String.extract s 1 None) q None)
+              | _ => Inl (l,"this pattern is not supported for a labelled argument"))
+          | (_,[x]) => named x (fn nm => fn q => Inr (Label opt nm q None))
+          | (_,_::x::rest) => named x (fn nm => fn q =>
+              let fun parts q rest = case rest of
+                    colon::y::rest => bind (token colon) (fn tk =>
+                      if tk = ColonT then bind (ptree_Type y) (fn t => parts (Ast.Ptannot q t) rest)
+                      else if opt then fmap (fn d => Label opt nm q (Some d)) (ptree_Expr NExpr y)
+                      else Inl (l,"only an optional argument has a default"))
+                  | _ => Inr (Label opt nm q None)
+              in parts q rest end)
+          | _ => Inl (l,"Impossible: nPLabel") end)
+    | _ => fmap (fn alts => Plain alts) (ptree_Pattern pt)
   and ptree_PatternMatches pt = case pt of Lf (_,l) => Inl (l,"Expected a pattern-matches non-terminal")
     | Nd (n,l) args => if n <> Inl NPatternMatches then Inl (l,"Expected a pattern-matches non-terminal")
       else case args of

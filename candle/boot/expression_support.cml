@@ -333,6 +333,157 @@ structure CandleExpressionSupport = struct
   fun build_lets body binds =
     let val (firsts,seconds) = simultaneous binds
     in List.foldr bind_one body (firsts @ seconds) end;
+  (* Labelled and optional arguments. A fun with labels takes them first, in
+     one argument, its slots: Candle.Labels of a tuple with, for each label,
+     the option given for an optional one, and for a required one () until it
+     is given and then Labels v. The tuple ends in (), so it is never empty.
+
+     let f = e, where e ends in such a fun, binds
+       f~         e
+       f?         the slots when nothing is given
+       f          fun a -> f~ f? a, or if f has a required label, f?, which
+                  cannot be applied
+       f~x, f?x   functions that store the value of ~x:v or ?x:v in the slots.
+     f ~x:v a is f~ (f~x v f?) a. These names are looked up as f is, so a call
+     needs no record of f's labels; stale_label below refuses a call where f
+     itself is bound without labels. *)
+  datatype param = Plain ((((string,string) Ast.id * string list,Ast.pat) sum) list)
+    | Label bool string Ast.pat (Ast.exp option);
+  fun var v = Ast.Ident (Ast.Short v);
+  val labels_id = Ast.Long "Candle" (Ast.Short "Labels");
+  fun plain_params l ps = case ps of [] => Inr []
+    | Plain alts::rest => fmap (fn qs => alts::qs) (plain_params l rest)
+    | _ => Inl (l,"let rec does not support labelled arguments");
+  fun build_params body ps =
+    let fun slot x = " " ^ x
+        fun bind_param p b = case p of
+            Plain alts => build_fun_lam b [alts]
+          | Label _ x q dflt => bind_one (Inl (Inr q,case dflt of
+                None => var (slot x)
+              | Some d => Ast.Mat (var (slot x))
+                  [(Ast.Pcon (Some (Ast.Short "Some")) [Ast.Pvar " v"],var " v"),
+                   (Ast.Pcon (Some (Ast.Short "None")) [],d)])) b
+        fun slot_pat p = case p of Plain _ => []
+          | Label opt x _ _ => [if opt then Ast.Pvar (slot x)
+                                else Ast.Pcon (Some labels_id) [Ast.Pvar (slot x)]]
+        val slots = List.concat (List.map slot_pat ps)
+        val lam = List.foldr bind_param body ps
+    in if slots = [] then lam else
+      Ast.Fun " labels" (Ast.Mat (var " labels")
+        [(Ast.Pcon (Some labels_id) [Ast.Pcon None (slots @ [Ast.Pcon None []])],lam)]) end;
+  val label_let_error = "a function with labelled arguments can only be bound to a name, in a let of its own";
+  (* The labels, with whether they are optional, of the fun that e ends in. *)
+  fun labels_of e = case e of
+      Ast.Fun " labels" (Ast.Mat _ [(Ast.Pcon _ [Ast.Pcon None ps],_)]) =>
+        List.concat (List.map (fn p => case p of
+            Ast.Pvar x => [(x,True)]
+          | Ast.Pcon (Some _) [Ast.Pvar x] => [(x,False)]
+          | _ => []) ps)
+    | Ast.Let _ _ r => labels_of r
+    | Ast.Letrec _ r => labels_of r
+    | Ast.Open _ r => labels_of r
+    | Ast.Mat _ [(_,r)] => labels_of r
+    | _ => [];
+  (* The names h with a hidden part, f~, f?, f~x or f?x: their f. *)
+  fun hidden_base h = case List.split (fn c => c = #"~" orelse c = #"?") (String.explode h) of
+      (c::cs,_::_) => if Char.isAlpha c orelse c = #"_" then Some (String.implode (c::cs)) else None
+    | _ => None;
+  (* The bindings of one let as a sequence of lets, one if it has no labels. *)
+  fun label_lets l binds =
+    let fun labels b = case b of Inl (_,x) => labels_of x | _ => []
+    in if List.all (fn b => labels b = []) binds then Inr [binds] else case binds of
+      [Inl (Inr (Ast.Pvar f),x)] => if hidden_base (run_name f) = None then Inl (l,label_let_error) else
+        let val labs = labels_of x
+            fun app g y = Ast.App Ast.Opapp [g,y]
+            fun con c y = Ast.Con (Some c) [y]
+            fun slots es = con labels_id (Ast.Con None (es @ [Ast.Con None []]))
+            fun name x = String.extract x 1 None
+            fun store x v = Ast.Fun " new" (Ast.Fun " old" (Ast.Mat (var " old")
+              [(Ast.Pcon (Some labels_id) [Ast.Pcon None (List.map (fn (y,_) =>
+                    if y = x then Ast.Pany else Ast.Pvar y) labs @ [Ast.Pany])],
+                slots (List.map (fn (y,_) => if y = x then v else var y) labs))]))
+            fun bnd v e = [Inl (Inr (Ast.Pvar v),e)]
+            fun stores (x,opt) = if opt
+              then [bnd (f ^ "~" ^ name x) (store x (con (Ast.Short "Some") (var " new"))),
+                    bnd (f ^ "?" ^ name x) (store x (var " new"))]
+              else [bnd (f ^ "~" ^ name x) (store x (con labels_id (var " new")))]
+            val start = var (slots_name f)
+            val old = Option.getOpt (Alist.lookup (!labelled_names) f) []
+            val new = List.map (fn (x,_) => name x) labs
+            (* The labels of earlier functions f that this one lacks. *)
+            val gone = List.filter (fn x => not (List.member x new)) old
+            val _ = labelled_names := Alist.update (!labelled_names) (f,gone @ new)
+        in Inr ([bnd (run_name f) x,
+              bnd (slots_name f) (slots (List.map (fn (_,opt) =>
+                if opt then Ast.Con (Some (Ast.Short "None")) [] else Ast.Con None []) labs)),
+              bnd f (if List.all snd labs
+                then Ast.Fun " a" (app (app (var (run_name f)) start) (var " a"))
+                else start)]
+             @ List.concat (List.map stores labs)
+             @ List.concat (List.map (fn x => [bnd (f ^ "~" ^ x) start,bnd (f ^ "?" ^ x) start]) gone)) end
+    | _ => Inl (l,label_let_error) end;
+  (* x applied to the label lab, "~x" or "?x", with the value v. The labels are
+     stored in the order of their names, whatever the order written: a local
+     function is not polymorphic, so its f~x has to find the same slots filled
+     at every call. *)
+  val label_given = Ref False;
+  fun give_label l x lab v =
+    let fun app g y = Ast.App Ast.Opapp [g,y]
+        fun last id = case id of Ast.Long _ r => last r | Ast.Short s => s
+        fun rename id f = Ast.Ident (id_map f id)
+        fun name s = String.extract s 1 None
+        fun label_of f id = String.extract (last id) (String.size f) None
+        fun store f id slots = case slots of
+            Ast.App Ast.Opapp [Ast.App Ast.Opapp [Ast.Ident g,w],rest] =>
+              (case String.compare (name lab) (name (label_of f g)) of
+                Less => fmap (app (app (Ast.Ident g) w)) (store f id rest)
+              | Equal => Inl (l,"the label " ^ name lab ^ " is given twice")
+              | Greater => Inr (app (app (rename id (fn _ => f ^ lab)) v) slots))
+          | _ => Inr (app (app (rename id (fn _ => f ^ lab)) v) slots)
+        fun give x = case x of
+            Ast.Ident id => let val f = last id in
+              fmap (app (rename id run_name)) (store f id (rename id slots_name)) end
+          | Ast.App Ast.Opapp [Ast.Ident id,s] =>
+              if String.isSuffix "~" (last id) then
+                fmap (app (Ast.Ident id))
+                  (store (String.substring (last id) 0 (String.size (last id) - 1)) id s)
+              else fmap (fn g => app g s) (give (Ast.Ident id))
+          | Ast.App Ast.Opapp [g,y] => fmap (fn g => app g y) (give g)
+          | _ => Inl (l,"a label can only be given to a function called by its name")
+    in label_given := True; give x end;
+  (* The first f given a label in e where the nearest binding of f, among those
+     in e and the names bound, is one without labels: f~ would be that of
+     another f. The hidden names of a function with labels are bound around
+     and after f itself. *)
+  fun bind_names vs bound = List.foldl (fn v => fn bs => case hidden_base v of
+      None => v::bs | Some f => List.filter (fn g => g <> f) bs) bound vs;
+  fun first_some f xs = case xs of [] => None
+    | x::rest => (case f x of None => first_some f rest | r => r);
+  fun stale_label bound e =
+    let val exps = first_some (stale_label bound)
+        val rows = first_some (fn (p,x) => stale_label (bind_names (pat_vars p) bound) x)
+        fun orelse_ r f = case r of None => f () | _ => r
+    in case e of
+      Ast.Ident (Ast.Short h) => (case hidden_base h of
+          Some f => if List.member f bound then Some f else None | None => None)
+    | Ast.Raise x => stale_label bound x
+    | Ast.Handle x rs => orelse_ (stale_label bound x) (fn _ => rows rs)
+    | Ast.Con _ xs => exps xs
+    | Ast.Fun v x => stale_label (bind_names [v] bound) x
+    | Ast.App _ xs => exps xs
+    | Ast.Log _ x y => exps [x,y]
+    | Ast.If x y z => exps [x,y,z]
+    | Ast.Mat x rs => orelse_ (stale_label bound x) (fn _ => rows rs)
+    | Ast.Let v x y => orelse_ (stale_label bound x) (fn _ =>
+        stale_label (case v of Some v => bind_names [v] bound | None => bound) y)
+    | Ast.Letrec fs x => let val inner = bind_names (List.map fst fs) bound in
+        orelse_ (stale_funs inner fs) (fn _ => stale_label inner x) end
+    | Ast.Tannot x _ => stale_label bound x
+    | Ast.Lannot x _ => stale_label bound x
+    | Ast.Open _ x => stale_label bound x
+    | _ => None end
+  and stale_funs bound fs =
+    first_some (fn (_,(v,x)) => stale_label (bind_names [v] bound) x) fs;
   fun smartMat mvar rows = case rows of [(Inr Ast.Pany,y)] => y
     | _ => closed_mat (Ast.Ident (Ast.Short mvar)) (List.map (build_match_row mvar) rows);
   (* Each row is (alternatives, body, guard), the rows in reverse order. A
