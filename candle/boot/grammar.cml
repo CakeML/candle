@@ -679,10 +679,17 @@ structure CandleGrammar = struct
              tokeq RarrowT, pnt NExpr,
              try (seql [tokeq BarT, pnt NPatternMatches] id)]
             (bindNT NPatternMatches);
+  (* What follows the name in a let binding: a type 'a 'b. t, whose
+     quantifier is left out of the parse tree, or parameters and a type. *)
+  fun letParams u =
+       choicel [seql [tokeq ColonT,
+                      seql [pnt NTVar, rpt (pnt NTVar) List.concat,
+                            tokeq DotT] (fn _ => []),
+                      pnt NType] id,
+                seql [try (pnt NPatterns),
+                      try (seql [tokeq ColonT, pnt NType] id)] id];
   fun rule_NLetRecBinding u : rule =
-       pegf (choicel [seql [pnt NValueName,
-                            try (pnt NPatterns),
-                            try (seql [tokeq ColonT, pnt NType] id),
+       pegf (choicel [seql [pnt NValueName, letParams (),
                             tokeq EqualT, pnt NExpr] id,
                       seql [tokeq LparT, pnt NValueName, tokeq ColonT, pnt NType,
                             tokeq RparT, tokeq EqualT, pnt NExpr] id])
@@ -692,8 +699,7 @@ structure CandleGrammar = struct
             (bindNT NLetRecBindings);
   fun rule_NLetBinding u : rule =
        pegf (choicel [seql [pnt NPattern, tokeq EqualT, pnt NExpr] id,
-                      seql [pnt NValueName, try (pnt NPatterns),
-                            try (seql [tokeq ColonT, pnt NType] id),
+                      seql [pnt NValueName, letParams (),
                             tokeq EqualT, pnt NExpr] id])
             (bindNT NLetBinding);
   fun rule_NLetBindings u : rule =
