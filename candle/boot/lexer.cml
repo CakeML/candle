@@ -5,7 +5,8 @@ structure CandleLexer = struct
   open CandleSupport;
   open CandleTokens;
   datatype symbol = NumberS int | FloatS (char list) | StringS (char list)
-                  | CharS char | OtherS (char list) | PragmaS (char list) | ErrorS;
+                  | CharS char | OtherS (char list) | PragmaS (char list)
+                  | LabelS (char list) | ErrorS;
 
   fun skip_comment cs depth loc =
     case cs of
@@ -159,6 +160,13 @@ structure CandleLexer = struct
         else scan_pragma level (n + 1) (y::xs) (next_loc 1 loc)
     | _ => None;
 
+  (* ~x: or ?x: with no space, as in OCaml. *)
+  fun is_label cs = case cs of
+      k::c::rest => (k = #"~" orelse k = #"?") andalso (Char.isLower c orelse c = #"_") andalso
+        (case List.split (fn c => not (Char.isAlphaNum c orelse Char.contains "'_" c)) rest of
+          (_,#":"::_) => True | _ => False)
+    | _ => False;
+
   fun next_sym input loc =
     case input of
       [] => None
@@ -205,6 +213,9 @@ structure CandleLexer = struct
               | [] => [c]
           in Some (OtherS s,CandleLocation.Locs loc (next_loc (nsub (List.length s) 1) loc),
                    List.drop input (List.length s)) end
+        else if is_label input then
+          let val (s,rest) = List.split (fn c => c = #":") input
+          in Some (LabelS s,CandleLocation.Locs loc (next_loc (List.length s) loc),List.drop rest 1) end
         else if Char.contains "!$%&*+-/<=>?@^|~#" c then
           let val (s,rest) = List.split (fn c => not (Char.contains "~!?$&*+-/=>@^|%<:." c)) cs
               val s = c::s
@@ -222,6 +233,7 @@ structure CandleLexer = struct
     | CharS c => CharT c
     | OtherS s => get_token (String.implode s)
     | PragmaS s => PragmaT (String.implode s)
+    | LabelS s => LabelT (String.implode s)
     | ErrorS => LexErrorT;
 
   fun next_token cs loc =

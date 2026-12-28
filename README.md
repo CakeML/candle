@@ -74,6 +74,10 @@ things that Candle does differently, notably:
   must be a top-level phrase of its own, such as `needs "file.ml";;`, so they
   cannot be used inside an expression or a module, redefined, or passed as
   values.
+- Labelled and optional arguments (`~x`, `?x`) are supported for a function that
+  a `let` of its own binds to a name, but not in `let rec`, in
+  `let ... and ...` or in types. A label can only be given to such a function,
+  called by that name.
 - Functors and first-class modules are not supported. `let module M = ... in`
   is supported in a chain of local `let`s forming the whole right side of a
   top-level `let`.

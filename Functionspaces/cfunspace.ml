@@ -71,9 +71,7 @@ let real_thms = ref ([]: thm list);;
 let add_real_thm thm = real_thms := GIMP_IMP thm :: !real_thms;;
 let add_real_thms = List.iter add_real_thm;;
 
-(* Upstream: let REAL_TAC ?(alternatives=[]) g =
-   Candle has no labelled or optional arguments; callers pass alternatives. *)
-let REAL_TAC alternatives g =
+let REAL_TAC ?(alternatives=[]) g =
   let is_meta_variable v = try (fst (dest_var v)).[0] = '_' with _ -> false in
   let contain_meta_variable = can (find_term is_meta_variable) in
   let MATCH_MP_TAC x =
@@ -704,8 +702,7 @@ let SCHWARZ_INEQUALITY = inner_space_prove
     THEN IMP_REWRITE_TAC [GSYM REAL_OF_COMPLEX_RE;REAL_OF_COMPLEX_MUL;
       REAL_LE_MUL;INPROD_SELF_POS;INPROD_SELF_POS;CFUN_SUBSPACE_SUB;
       CFUN_SUBSPACE_SMUL;INNER_SPACE_IS_SUBSPACE ]
-    (* Upstream: THEN REAL_TAC THEN HINT_EXISTS_TAC *)
-    THEN REAL_TAC [] THEN HINT_EXISTS_TAC
+    THEN REAL_TAC THEN HINT_EXISTS_TAC
     THEN IMP_REWRITE_TAC
       [CFUN_SUBSPACE_SUB;CFUN_SUBSPACE_SMUL;INNER_SPACE_IS_SUBSPACE]
     THEN ASM_REWRITE_TAC[];
@@ -1525,8 +1522,7 @@ let rec SELF_ADJOINT_TAC g =
   let LOOP =
     TRY_SELFADJOINT_THM ORELSE (SIMP_TAC[ETA_AX] THEN TRY_SELFADJOINT_THM)
     ORELSE (ASM_SIMP_TAC[] THEN NO_TAC) ORELSE LINEARITY_TAC
-    (* Upstream: ORELSE REAL_TAC ~alternatives:[SELF_ADJOINT_TAC;LINEARITY_TAC] in *)
-    ORELSE REAL_TAC [SELF_ADJOINT_TAC;LINEARITY_TAC] in
+    ORELSE REAL_TAC ~alternatives:[SELF_ADJOINT_TAC;LINEARITY_TAC] in
   (REPEAT STRIP_TAC
   THEN (fun (_,c as g) ->
     let head = fst (strip_comb c) in
@@ -1535,10 +1531,8 @@ let rec SELF_ADJOINT_TAC g =
     then CHANGED_TAC (REPEAT (LOOP THEN REPEAT CONJ_TAC)) g
     else FAIL_TAC "bad goal" g)) g;;
 
-(* Upstream: let REAL_TAC ?(alternatives=[]) =
-     REAL_TAC ~alternatives:(SELF_ADJOINT_TAC::LINEARITY_TAC::alternatives);; *)
-let REAL_TAC alternatives =
-  REAL_TAC (SELF_ADJOINT_TAC::LINEARITY_TAC::alternatives);;
+let REAL_TAC ?(alternatives=[]) =
+  REAL_TAC ~alternatives:(SELF_ADJOINT_TAC::LINEARITY_TAC::alternatives);;
 
 add_selfadjoint_thms [ADD_SELF_ADJ;SUB_SELF_ADJ;SMUL_SELF_ADJ;
   REWRITE_RULE[COP_SMUL] SMUL_SELF_ADJ;MUL_SELF_ADJ;I_SELF_ADJ;ZERO_SELF_ADJ];;
@@ -1614,8 +1608,7 @@ add_selfadjoint_thms [DEVIATION_HERM; REWRITE_RULE[deviation] DEVIATION_HERM];;
 let VARIANCE_REAL = inner_space_prove
   (`!op state.  state IN s /\ is_self_adjoint1 (s,inprod) op
     ==> real (variance inprod state op):`,
-  (* Upstream: REWRITE_TAC[variance] THEN REAL_TAC THEN HINT_EXISTS_TAC *)
-  REWRITE_TAC[variance] THEN REAL_TAC [] THEN HINT_EXISTS_TAC
+  REWRITE_TAC[variance] THEN REAL_TAC THEN HINT_EXISTS_TAC
   THEN SELF_ADJOINT_TAC);;
 
 add_real_thm VARIANCE_REAL;;
@@ -1958,8 +1951,7 @@ let rec SYMMETRIC_TAC g =
   let LOOP =
     TRY_SYMMETRIC_THM ORELSE (SIMP_TAC[ETA_AX] THEN TRY_SYMMETRIC_THM)
     ORELSE (ASM_SIMP_TAC[] THEN NO_TAC) ORELSE ULINEARITY_TAC
-    (* Upstream: ORELSE REAL_TAC ~alternatives:[SYMMETRIC_TAC;ULINEARITY_TAC] in *)
-    ORELSE REAL_TAC [SYMMETRIC_TAC;ULINEARITY_TAC] in
+    ORELSE REAL_TAC ~alternatives:[SYMMETRIC_TAC;ULINEARITY_TAC] in
   (REPEAT STRIP_TAC
   THEN (fun (_,c as g) ->
     let head = fst (strip_comb c) in
@@ -1968,10 +1960,8 @@ let rec SYMMETRIC_TAC g =
     then CHANGED_TAC (REPEAT (LOOP THEN REPEAT CONJ_TAC)) g
     else FAIL_TAC "bad goal" g)) g;;
 
-(* Upstream: let REAL_TAC ?(alternatives=[]) =
-     REAL_TAC ~alternatives:(SYMMETRIC_TAC::ULINEARITY_TAC::SELF_ADJOINT_TAC::LINEARITY_TAC::alternatives);; *)
-let REAL_TAC alternatives =
-  REAL_TAC (SYMMETRIC_TAC::ULINEARITY_TAC::SELF_ADJOINT_TAC::LINEARITY_TAC::alternatives);;
+let REAL_TAC ?(alternatives=[]) =
+  REAL_TAC ~alternatives:(SYMMETRIC_TAC::ULINEARITY_TAC::SELF_ADJOINT_TAC::LINEARITY_TAC::alternatives);;
 
 
 let ANTI_COMMUTATOR_SYMMETRIC = prove
@@ -2068,8 +2058,7 @@ let VARIANCE_UNBOUNDED_REAL = prove
   is_inner_space (s,inprod) /\ is_symmetric (s,inprod) s1  op
    ==> !state. state IN s1 /\ deviation inprod state op state IN s1
    ==>  real (variance inprod state op)`,
-  (* Upstream: REWRITE_TAC[variance] THEN REAL_TAC THEN *)
-  REWRITE_TAC[variance] THEN REAL_TAC [] THEN
+  REWRITE_TAC[variance] THEN REAL_TAC THEN
   Pa.EXISTS_TAC `{x| x IN s1 /\  deviation inprod state op x IN s1}:` THEN
   Pa.EXISTS_TAC "s" THEN ASM_SIMP_TAC[IN_ELIM_THM]
   THEN SYMMETRIC_TAC);;
