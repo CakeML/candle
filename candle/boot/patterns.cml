@@ -98,7 +98,7 @@ structure CandlePatterns = struct
           bind (expect_tok d DotT) (fn _ => fmap (fn path => (path,rest)) (ptree_ModulePath p))
         else Inr ([],args)
     | _ => Inr ([],args);
-  (* The pattern {f1 = p1; ...} of a record type (see record_fields): the
+  (* The pattern {f1 = p1; ...} of a record type (see scope): the
      type's constructor applied to its fields in name order, _ for a field
      not named, and a ref pattern for a mutable field. {contents = p}, when
      no record type declares contents, is the ref pattern of OCaml's 'a ref
