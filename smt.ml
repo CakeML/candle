@@ -131,6 +131,15 @@ let smt_branches = ref 0;;              (* number of those in this call     *)
 (* for a variable as a matter of course, or instances would breed instances  *)
 (* without end.                                                              *)
 (*                                                                           *)
+(* Upstream: no chain lengths (tchain, chain, maxchain and overlong). The    *)
+(* generation of an instance is that of the terms its patterns were matched  *)
+(* against, but as matching is modulo congruence, the terms put for the      *)
+(* variables can be of later generations. So each term has a "chain" too: 0  *)
+(* for the terms of the original problem, and otherwise that of the instance *)
+(* introducing it, which is one more than the longest among the terms put in *)
+(* (or its generation, if greater). Instances with chains longer than        *)
+(* maxchain are put off until there are no others.                           *)
+(*                                                                           *)
 (* Each variable has a kind: 0 for an atom, 1-5 for a formula built by       *)
 (* /\, \/, ==>, <=> or a conditional (with the literals of its parts), and   *)
 (* 6 for T or F. Each asserted clause is also kept as a "root": literals     *)
@@ -157,12 +166,14 @@ type smt_state =
   mutable trand : int array;            (* term number: rand or -1          *)
   mutable tvar : int array;             (* term number: variable or -1      *)
   mutable tgen : int array;             (* term number: generation          *)
+  mutable tchain : int array;           (* term number: length of chain     *)
   mutable tused : bool array;           (* term number: listed below?       *)
   bytype : (hol_type,int list ref) Hashtbl.t;
   byhead : (string,int list ref) Hashtbl.t;
   binders : (hol_type,int list ref) Hashtbl.t;  (* bodies of quantifiers    *)
   computed : (term,unit) Hashtbl.t;     (* values that evaluation produced  *)
   mutable gen : int;                    (* generation of terms being added  *)
+  mutable chain : int;                  (* and their length of chain        *)
   mutable boolargs : int list;          (* boolean arguments of functions   *)
   mutable forced : int list;            (* literals always to be relevant   *)
   mutable opened : term list;           (* Boolean arguments made relevant  *)
@@ -183,6 +194,8 @@ type smt_state =
   rules : (string,term list * thm) Hashtbl.t; (* for Skolem functions       *)
   mutable depth : int;                  (* bound on generations matched     *)
   mutable postponed : bool;             (* were matches lost to the bound?  *)
+  mutable maxchain : int;               (* bound on chains of instances     *)
+  mutable overlong : bool;              (* were instances lost to that?     *)
   mutable fresh : int;                  (* number of the next new variable  *)
   mutable nchecks : int;
   mutable nlemmas : int};;
@@ -191,9 +204,10 @@ let smt_create limit =
  {sat = sat_create(); limit = limit; leaves = Hashtbl.create 1000;
   combs = Hashtbl.create 1000; tids = Hashtbl.create 1000; nterms = 0;
   tterm = [||]; trator = [||];
-  trand = [||]; tvar = [||]; tgen = [||]; tused = [||];
+  trand = [||]; tvar = [||]; tgen = [||]; tchain = [||]; tused = [||];
   bytype = Hashtbl.create 100; byhead = Hashtbl.create 100;
   binders = Hashtbl.create 20; computed = Hashtbl.create 20; gen = 0;
+  chain = 0; maxchain = !smt_depth; overlong = false;
   boolargs = []; forced = []; opened = []; vtid = [||]; vkind = [||];
   vargs = [||];
   roots = [||]; nroots = 0; known = Hashtbl.create 1000; growing = [];
@@ -221,10 +235,13 @@ let smt_newterm st tm i j =
   st.trand <- sat_grow st.trand k (-1);
   st.tvar <- sat_grow st.tvar k (-1);
   st.tgen <- sat_grow st.tgen k 0;
+  st.tchain <- sat_grow st.tchain k 0;
   st.tused <- sat_grow st.tused k false;
   st.tterm.(k) <- tm; st.trator.(k) <- i; st.trand.(k) <- j;
   st.tgen.(k) <- if i < 0 then st.gen
                  else max st.gen (max st.tgen.(i) st.tgen.(j));
+  st.tchain.(k) <- if i < 0 then st.chain
+                   else max st.chain (max st.tchain.(i) st.tchain.(j));
   k;;
 
 (* ------------------------------------------------------------------------- *)
@@ -1273,13 +1290,17 @@ let smt_instances =
           let sub = map (fun (v,i) -> st.tterm.(i),inst tyin' v) env in
           (* An instance that holds in the model already is of no use now *)
           if truth (vsubst sub (inst tyin' (concl q.qthm))) <> 1 then
+            let g = itlist max gens 0 in
+            let c = max g (1 + itlist (fun (v,i) m ->
+              if mem v fixedvs then m else max st.tchain.(i) m) env (-1)) in
+            if c > st.maxchain && not exhaust then st.overlong <- true else
            (Hashtbl.add st.insts key ();
             let th = INSTANTIATE ([],sub,tyin') q.qthm in
             (* The formulas instantiated are already simplified, so an
                instance needs simplifying only around terms put in that
                could give something to do *)
             let tms = filter (not o smt_inert) (map fst sub) in
-            found (itlist max gens 0)
+            found (g,c)
                   (if tms = [] then th else
                    let th' = CONV_RULE (SMT_SIMP_AT_CONV tms) th in
                    (* The values that evaluation has produced are not to be
@@ -1493,7 +1514,8 @@ let smt_unify =
         if truth (vsubst sub (inst tyin (concl q.qthm))) <> 1 then
          (Hashtbl.add st.insts key ();
           incr count;
-          add fix (1 + itlist (fun i m -> max st.tgen.(i) m) ids 0)
+          let above a = 1 + itlist (fun i m -> max a.(i) m) ids 0 in
+          add fix (above st.tgen,above st.tchain)
               (CONV_RULE SMT_SIMP_CONV (INSTANTIATE ([],sub,tyin) q.qthm))) in
     (* Each formula with its variables, usable atoms and equated variables;
        one with type variables in each way that fits the problem *)
@@ -1532,7 +1554,7 @@ let smt_unify =
 (* ------------------------------------------------------------------------- *)
 (* Deal with the quantified formulas among the relevant atoms, and with the  *)
 (* general lemmas, returning what is to be asserted as a list of items       *)
-(* (generation,literal hypotheses,whether to fix them,theorem).              *)
+(* ((generation,chain),literal hypotheses,whether to fix them,theorem).      *)
 (* ------------------------------------------------------------------------- *)
 
 let smt_quantifiers =
@@ -1540,6 +1562,7 @@ let smt_quantifiers =
   fun st cc truth exhaust atoms ->
   let s = st.sat in
   let results = ref [] in
+  let level tm = let i = smt_tid st tm in st.tgen.(i),st.tchain.(i) in
   let count = ref st.nlemmas in
   let add fix g th =
     incr count;
@@ -1559,7 +1582,7 @@ let smt_quantifiers =
                 (* What the one-point rule gives is asserted as a formula
                    in its own right *)
                 List.iter (fun th' ->
-                  results := (st.tgen.(smt_tid st tm),hyp th',true,th') ::
+                  results := (level tm,hyp th',true,th') ::
                              !results)
                  (SMT_UNWIND (smt_genvar st) vs th);
                 let th = CONV_RULE SMT_SIMP_CONV th in
@@ -1595,7 +1618,7 @@ let smt_quantifiers =
             if can dest_fun_ty (type_of(fst w))
             then ignore(smt_rator_tid st (fst w));
             g,false,th in
-        results := (st.tgen.(smt_tid st tm),[g],fix,th) :: !results))
+        results := (level tm,[g],fix,th) :: !results))
    atoms;
   let n = ref 0 in
   List.iter (fun q -> decr n; instances (!n) q false) st.lemmas;
@@ -1662,8 +1685,9 @@ let smt_theories =
 (* under congruence; unless that gives a contradiction, each theory solver   *)
 (* in turn is tried until one produces a clause not already present. If none *)
 (* does, quantified formulas are instantiated, raising the bound on the      *)
-(* generations of terms used (up to smt_depth) if that gives nothing, and    *)
-(* as a last resort trying all the terms of the original problem.            *)
+(* generations of terms used (up to smt_depth) if that gives nothing, then   *)
+(* the one on chains of instances (from smt_depth, with no limit), and as a  *)
+(* last resort trying all the terms of the original problem.                 *)
 (* ------------------------------------------------------------------------- *)
 
 let smt_times = ref([]:(string * float) list);;
@@ -1697,7 +1721,7 @@ let smt_final st () =
     let ths = try smt_time name (solver rep) lits
               with Failure msg -> gaveup := name ^ ": " ^ msg; [] in
     let ths = filter (smt_isnew st) (map discharge ths) in
-    if ths = [] then fail() else map (fun th -> 0,hyp th,true,th) ths in
+    if ths = [] then fail() else map (fun th -> (0,0),hyp th,true,th) ths in
   (* The value of a formula in the assignment: 1 if true, -1 if false and 0
      if not settled by the relevant atoms and the equalities among terms *)
   let rel = Hashtbl.create 100 in
@@ -1727,18 +1751,20 @@ let smt_final st () =
              with Not_found -> 0)
         | _ -> 0 in
   let rec quantifiers() =
-    st.postponed <- false;
+    st.postponed <- false; st.overlong <- false;
     let l = smt_time "quantifiers" (smt_quantifiers st cc truth false) atoms in
     if l <> [] then l
     else if st.postponed && st.depth < !smt_depth
     then (st.depth <- st.depth + 1; quantifiers())
+    else if st.overlong
+    then (st.maxchain <- st.maxchain + 1; quantifiers())
     else let l = smt_time "enumeration" (smt_quantifiers st cc truth true)
                           atoms in
          if l <> [] then l else fail() in
   (* A Boolean argument with no value is made relevant, once; if that does
      not give it a value, carry on without one *)
   let open_new = subtract open_bools st.opened in
-  try let l = if contr <> [] then map (fun th -> 0,hyp th,true,th) contr
+  try let l = if contr <> [] then map (fun th -> (0,0),hyp th,true,th) contr
               else if open_new <> [] then [] else
               try tryfind theory (!smt_theories)
               with Failure _ -> quantifiers() in
@@ -1749,10 +1775,10 @@ let smt_final st () =
       sat_backtrack s 0;
       List.iter (fun tm -> st.forced <- smt_lit st tm :: st.forced;
                            st.opened <- tm :: st.opened) open_new;
-      List.iter (fun (g,gs,fix,th) ->
+      List.iter (fun ((g,c),gs,fix,th) ->
         if !smt_trace then (print_thm th; print_newline());
-        st.gen <- g; smt_assert st gs fix th) (rev l);
-      st.gen <- 0;
+        st.gen <- g; st.chain <- c; smt_assert st gs fix th) (rev l);
+      st.gen <- 0; st.chain <- 0;
       st.nlemmas <- st.nlemmas + length l;
       true
   with Failure msg ->
