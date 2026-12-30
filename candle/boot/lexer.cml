@@ -60,10 +60,16 @@ structure CandleLexer = struct
     | #"\\" :: #"\n" :: tl =>
         let val (blanks,rest) = List.split (fn c => not (Char.contains " \t" c)) tl
         in scan_strlit acc rest (next_loc (List.length blanks) (next_line loc)) end
-    | #"\\"::_ =>
+    (* As in HOL Light's pa_j syntax, a backslash that starts no escape
+       sequence stands for itself, but a decimal code above 255 is an error. *)
+    | #"\\"::rest =>
         (case scan_escseq cs loc of
-          None => Some (ErrorS,CandleLocation.Locs loc loc,cs)
-        | Some (c,tl,loc2) => scan_strlit (c::acc) tl loc2)
+          Some (c,tl,loc2) => scan_strlit (c::acc) tl loc2
+        | None =>
+            if List.length (List.take rest 3) = 3 andalso
+               List.all Char.isDigit (List.take rest 3)
+            then Some (ErrorS,CandleLocation.Locs loc loc,cs)
+            else scan_strlit (#"\\"::acc) rest (next_loc 1 loc))
     | c::tl => scan_strlit (c::acc) tl (next_loc 1 loc);
 
   (* The rest of a quoted string {|...|}, which has no escape sequences. *)

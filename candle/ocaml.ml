@@ -36,6 +36,8 @@ module Stdlib = struct
 
   let failwith msg = raise (Failure msg)
 
+  type ('a, 'b) result = Ok of 'a | Error of 'b
+
   exception Sys_error of string
   exception Invalid_argument of string
   exception End_of_file
