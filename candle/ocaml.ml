@@ -36,10 +36,13 @@ module Stdlib = struct
 
   let failwith msg = raise (Failure msg)
 
+  type ('a, 'b) result = Ok of 'a | Error of 'b
+
   exception Sys_error of string
   exception Invalid_argument of string
   exception End_of_file
   exception Not_found
+  exception Exit
 end;;
 include Stdlib;;
 
@@ -62,6 +65,7 @@ let pp_exn e =
      Pretty_printer.app_block "Invalid_argument" [Pretty_printer.pp_string s]
   | End_of_file -> Pretty_printer.token "End_of_file"
   | Not_found -> Pretty_printer.token "Not_found"
+  | Exit -> Pretty_printer.token "Exit"
   | Division_by_zero -> Pretty_printer.token "Division_by_zero"
   | _ -> Pretty_printer.token "<exn>";;
 
@@ -199,8 +203,21 @@ module Stdlib = struct
 
   let open_in_bin = open_in
 
+  type open_flag =
+      Open_rdonly | Open_wronly | Open_append | Open_creat | Open_trunc
+    | Open_excl | Open_binary | Open_text | Open_nonblock
+
+  (* Only the flags that open_in and open_in_bin stand for: any other raises
+     Invalid_argument, and opens or creates no file. The permissions are for a
+     file that is created, so unused. *)
+  let open_in_gen flags (perm : int) name =
+    let reads f = f = Open_rdonly || f = Open_text || f = Open_binary in
+    if Cake.List.all reads flags then open_in name
+    else invalid_arg "open_in_gen: only for reading"
+
   (* Known issue: the output functions raise CakeML's Bad_file_name and InvalidFD where OCaml raises Sys_error or, closing twice, does nothing. *)
   let open_out name = Text_io.openOut name
+  let open_out_bin = open_out
 
   let stdout = Text_io.stdOut
   let stderr = Text_io.stdErr
@@ -508,8 +525,31 @@ module Stdlib = struct
         m *. two_pow 1023 *. two_pow (if k > 2046 then 1023 else k - 1023)
       else if k < ~-1074 then m *. Cake.Double.fromInt 0
       else m *. two_pow k
+
+  (* The fractional and the integral part, both with the sign of x. x *. 0. is
+     the zero of that sign for a finite x, and 1. /. x for an infinite one. *)
+  let modf x =
+    let i = if Cake.Double.(<) x 0.0 then ceil x else floor x in
+    if not (Cake.Double.(=) i x) then (x -. i, i)
+    else if Cake.Double.(=) (abs_float x) infinity then (1.0 /. x, x)
+    else (x *. 0.0, x)
+
+  (* log (1 + x), accurate also for a small x. The last digits can differ from
+     OCaml's, which calls C's log1p. With u the rounded 1 + x, the quotient
+     x / (u - 1) corrects log u for the rounding. *)
+  let log1p x =
+    let u = 1.0 +. x in
+    if Cake.Double.(=) u 1.0 then x
+    else if Cake.Double.(=) u x then log x
+    else log u *. (x /. (u -. 1.0))
 end;;
 include Stdlib;;
+
+module Float = struct
+  include Float
+  let modf x = Stdlib.modf x
+  let log1p x = Stdlib.log1p x
+end;;
 
 type float = Float.float;;
 
@@ -654,6 +694,8 @@ module String = struct
     let cs = Cake.String.explode s in
     if Cake.List.all plain cs then s
     else Cake.String.concat (Cake.List.map esc cs)
+  (* Checks the index too, where OCaml leaves a wrong one undefined. *)
+  let unsafe_get s i = get s i
   let concat sep ss = Cake.String.concatWith sep ss
   let split_on_char c s = Cake.String.fields (fun d -> d = c) s
   (* Not Cake.String.translate, which applies f to the last character first. *)
@@ -741,7 +783,11 @@ module Array = struct
     with Subscript -> raise (Invalid_argument "index out of bounds")
   let get a n = try Cake.Array.sub a n
     with Subscript -> raise (Invalid_argument "index out of bounds")
+  (* These two check the index too, where OCaml leaves a wrong one undefined. *)
+  let unsafe_get a n = get a n
+  let unsafe_set a n x = set a n x
   let fold_left f init a = Cake.Array.foldl (fun x y -> f y x) init a
+  let fold_right f a init = Cake.Array.foldr f init a
   let of_list l = Cake.Array.fromList l
   let map f a =
     Cake.Array.tabulate (Cake.Array.length a) (fun i -> f (Cake.Array.sub a i))
@@ -754,6 +800,11 @@ module Array = struct
   let init n f =
     if n < 0 then raise (Invalid_argument "Array.init")
     else Cake.Array.tabulate n f
+  let copy a = init (length a) (fun i -> Cake.Array.sub a i)
+  let append a b =
+    let n = length a in
+    init (n + length b)
+      (fun i -> if i < n then Cake.Array.sub a i else Cake.Array.sub b (i - n))
   let iteri f a = Cake.Array.appi f a
   let iter f a = Cake.Array.app f a
   (* The exceptions, and one shared array for rows of length 0, are OCaml
@@ -765,6 +816,14 @@ module Array = struct
     else init n (fun _ -> make m x)
   let for_all p a = Cake.Array.all p a
   let to_list a = Cake.Array.foldr (fun x l -> x :: l) [] a
+  let concat l = of_list (Cake.List.concat (Cake.List.map to_list l))
+  let stable_sort cmp a =
+    let sorted = of_list (List.stable_sort cmp (to_list a)) in
+    Cake.Array.copy sorted a 0
+  (* Elements that compare equal keep their order, which OCaml's sort need not
+     do, and the sort takes space in the length of a. *)
+  let sort cmp a = stable_sort cmp a
+  let fast_sort cmp a = stable_sort cmp a
   let fill a ofs len x =
     if ofs < 0 || len < 0 || ofs > Cake.Array.length a - len
     then raise (Invalid_argument "Array.fill")

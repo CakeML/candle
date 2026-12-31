@@ -187,13 +187,13 @@ structure CandleExpressionSupport = struct
     let val sorted = List.sort (fn (f,_) => fn (g,_) => String.< f g) upds
     in fmap (fn id => build_funapp (Ast.Ident id) (List.map snd sorted))
       (build_record_cons_id (List.map fst sorted) path) end;
-  (* Record types (see record_fields): field selection, construction, the
+  (* Record types (see scope): field selection, construction, the
      copy {e with ...} and assignment to a mutable field or array element. *)
   fun deref e = Ast.App Ast.Opderef [e];
   fun build_field_get l path f x = case lookup_field path f of
-      Some ((cn,_,muts),q) => fmap (fn ns =>
+      Some (cn,_,muts) => fmap (fn ns =>
         let val p = build_record_proj ns f x in if List.member f muts then deref p else p end)
-        (path_to_ns l (q @ [cn]))
+        (path_to_ns l (path @ [cn]))
     | None => (case path of [] => Inl (l,"Unbound record field " ^ f)
               | _ => fmap (fn ns => build_record_proj ns f x) (path_to_ns l path));
   fun build_plain_record l upds = case upds of [] => Inl (l,"Empty record")

@@ -161,7 +161,7 @@ structure CandleDeclarations = struct
   and ptree_SigSpec pt = case pt of Lf (_,l) => Inl (l,"Expected a signature spec non-terminal")
     | Nd (n,l) args => if n <> Inl NSigSpec then Inl (l,"Expected a signature spec non-terminal")
       else case args of [s,its,e] => bind (check_tokens [(s,SigT),(e,EndT)])
-          (fn _ => keeping_records (fn () => fmap (fn _ => ()) (ptree_SigItems its)))
+          (fn _ => keeping_scope (fn () => fmap (fn _ => ()) (ptree_SigItems its)))
       | [s,e] => check_tokens [(s,SigT),(e,EndT)]
       | _ => Inl (l,"Impossible: nSigSpec")
   and ptree_SigItems pt = case pt of Lf (_,l) => Inl (l,"Expected a signature item list non-terminal")
@@ -238,7 +238,7 @@ structure CandleDeclarations = struct
         if not (has_let_module e) then bind (ptree_LetBindings bs) (build_dlets l) else
         bind (expect_tok eq EqualT) (fn _ => bind (ptree_Pattern p) (fn ps =>
           case ps of
-            [q] => bind (ptree_LetChain e []) (fn (ds,x) =>
+            [q] => bind (keeping_scope (fn () => ptree_LetChain e [])) (fn (ds,x) =>
               fmap (fn es => [Ast.Dlocal ds es]) (build_dlets l [Inl (q,x)]))
           | _ => Inl (l,"Or-patterns are not allowed in let (rec) bindings")))
     | _ => bind (ptree_LetBindings bs) (build_dlets l)
@@ -255,7 +255,7 @@ structure CandleDeclarations = struct
     | Some (Nd (Inl NELet,l) [lt,ot,p,it,b]) =>
         bind (check_tokens [(lt,LetT),(ot,OpenT),(it,InT)]) (fn _ =>
         bind (ptree_ModulePath p) (fn path =>
-        ptree_LetChain b (Ast.Dopen (to_locs l) path :: acc)))
+        (add_open path; ptree_LetChain b (Ast.Dopen (to_locs l) path :: acc))))
     | Some (Nd (_,l) [lt,rc,bs,it,b]) =>
         bind (check_tokens [(lt,LetT),(rc,RecT),(it,InT)]) (fn _ =>
         bind (ptree_LetRecBindings bs) (fn binds =>
@@ -265,10 +265,10 @@ structure CandleDeclarations = struct
      structure include P. *)
   and ptree_ModExpr pt = case pt of Lf (_,l) => Inl (l,"Expected a module expression non-terminal")
     | Nd (n,l) args => if n <> Inl NModExpr then Inl (l,"Expected a module expression non-terminal")
-      else case args of [p] => fmap (fn path => (add_open path; [Ast.Dopen (to_locs l) path])) (ptree_ModulePath p)
+      else case args of [p] => fmap (fn path => (add_include path; [Ast.Dopen (to_locs l) path])) (ptree_ModulePath p)
       | [s,e] => bind (check_tokens [(s,StructT),(e,EndT)]) (fn _ => Inr [])
       | [s,its,e] => bind (check_tokens [(s,StructT),(e,EndT)])
-          (fn _ => fmap (fix_opens False) (ptree_ModuleItems its))
+          (fn _ => fmap (fix_opens False) (in_struct (fn () => ptree_ModuleItems its)))
       | _ => Inl (l,"Impossible: nModExpr")
   and ptree_ModuleItems pt = case pt of Lf (_,l) => Inl (l,"Expected a module item list non-terminal")
     | Nd (n,l) args => if n <> Inl NModuleItems then Inl (l,"Expected a module item list non-terminal")

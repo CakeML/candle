@@ -46,9 +46,9 @@ renamings. Node checks precede child conversion.
 [parser.cml](parser.cml):
 CandleParser.parse, the string entry point of the parser: Ast declarations
 with the phrase's located warnings, in order, or a located error. It does
-no I/O. It remembers the record types, inline-record constructors and opened
-structures of the phrases parsed so far: forget_phrase drops those added
-since the last start_phrase, for a phrase that fails.
+no I/O. It remembers what the phrases parsed so far brought into scope, such
+as record fields and structures: forget_phrase drops what was added since
+the last start_phrase, for a phrase that fails.
 
 [patterns.cml](patterns.cml):
 Pre-patterns, precedence resolution, compatibility currying and pattern

@@ -83,7 +83,8 @@ structure CandleExpressions = struct
         | _ => err "Impossible: nEBase")
       | NELocalOpen => (case args of [p,d,lp,e,rp] =>
           bind (check_tokens [(d,DotT),(lp,LparT),(rp,RparT)]) (fn _ =>
-          bind (ptree_ModulePath p) (fn path => fmap (fn x => Ast.Open path x) (ptree_Expr NExpr e)))
+          bind (ptree_ModulePath p) (fn path => fmap (fn x => Ast.Open path x)
+            (in_open path (fn () => ptree_Expr NExpr e))))
         | _ => err "Impossible: nELocalOpen")
       | NERecUpdate => (case args of
           [c,lb,x,w,u,s,rb] => rec_update [(lb,LbraceT),(w,WithT),(s,SemiT),(rb,RbraceT)] c NExpr x u
@@ -198,7 +199,8 @@ structure CandleExpressions = struct
             (labelled_names := outer; List.foldr (fn bs => fn y => build_lets y bs) x binds))
             (ptree_Expr NExpr e)) end)
         | [lt,ot,p,it,e] => bind (check_tokens [(lt,LetT),(ot,OpenT),(it,InT)]) (fn _ =>
-            bind (ptree_ModulePath p) (fn path => fmap (fn x => Ast.Open path x) (ptree_Expr NExpr e)))
+            bind (ptree_ModulePath p) (fn path => fmap (fn x => Ast.Open path x)
+              (in_open path (fn () => ptree_Expr NExpr e))))
         | [lt,mt,id,eq,me,it,e] => err "let module is supported only in a chain of local lets that is the whole right side of a top-level let"
         | _ => err "Impossible: nELet")
       | NEMatch => (case args of [mt,e,wt,pm] => bind (check_tokens [(mt,MatchT),(wt,WithT)]) (fn _ =>

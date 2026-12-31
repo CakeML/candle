@@ -4,7 +4,7 @@ set -euo pipefail
 
 # Configuration
 
-VERSION=3787
+VERSION=3803
 
 # Candle requires larger buffers for constants and code produced
 # by the dynamic compiler
